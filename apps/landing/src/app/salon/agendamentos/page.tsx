@@ -58,7 +58,7 @@ export default function AgendamentosHealthRatePage() {
   const [clients, setClients] = useState<any[]>([])
   const [isLoading, setIsLoading] = useState(true)
 
-  const [filterDate, setFilterDate] = useState(new Date().toISOString().split('T')[0])
+  const [filterDate, setFilterDate] = useState(() => new Date().toLocaleDateString('en-CA'))
   const [selectedProfessionalId, setSelectedProfessionalId] = useState<string | null>(urlProfId || null)
   const { salonId } = useSalonLayout()
   const [showProfDropdown, setShowProfDropdown] = useState(false)
@@ -330,7 +330,9 @@ export default function AgendamentosHealthRatePage() {
   }
 
   // Generate Week Days for horizontal calendar
-  const weekDays = []
+  const toLocalISO = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  const weekDays: Date[] = []
   const currentDate = new Date(filterDate + 'T12:00:00')
   const startOfWeek = new Date(currentDate)
   startOfWeek.setDate(currentDate.getDate() - currentDate.getDay()) // Sunday
@@ -344,13 +346,13 @@ export default function AgendamentosHealthRatePage() {
   const handlePrevWeek = () => {
     const d = new Date(filterDate + 'T12:00:00')
     d.setDate(d.getDate() - 7)
-    setFilterDate(d.toISOString().split('T')[0])
+    setFilterDate(toLocalISO(d))
   }
 
   const handleNextWeek = () => {
     const d = new Date(filterDate + 'T12:00:00')
     d.setDate(d.getDate() + 7)
-    setFilterDate(d.toISOString().split('T')[0])
+    setFilterDate(toLocalISO(d))
   }
 
   const selectedProf = professionals.find(p => p.id === selectedProfessionalId)
@@ -578,14 +580,14 @@ export default function AgendamentosHealthRatePage() {
           {/* Week Calendar */}
           <div className="flex items-center justify-between mb-6">
             <button onClick={handlePrevWeek} className="p-2 hover:bg-slate-100 dark:hover:bg-white/5 rounded-full"><ChevronLeft className="w-5 h-5" /></button>
-            <div className="flex gap-2 sm:gap-4 overflow-x-auto">
+            <div className="grid grid-cols-7 gap-1 flex-1 min-w-0">
               {weekDays.map((d, i) => {
-                const isSelected = d.toISOString().split('T')[0] === filterDate
+                const isSelected = toLocalISO(d) === filterDate
                 return (
                   <div
                     key={i}
-                    onClick={() => setFilterDate(d.toISOString().split('T')[0])}
-                    className={`flex flex-col items-center p-3 rounded-2xl cursor-pointer min-w-[50px] transition-all ${isSelected ? 'bg-slate-900 dark:bg-white text-[#ffffff] dark:!text-slate-900 shadow-md' : 'hover:bg-slate-100 dark:hover:bg-white/5 text-slate-500'}`}
+                    onClick={() => setFilterDate(toLocalISO(d))}
+                    className={`flex flex-col items-center py-2 px-0.5 rounded-2xl cursor-pointer min-w-0 transition-all ${isSelected ? 'bg-slate-900 dark:bg-white text-[#ffffff] dark:!text-slate-900 shadow-md' : 'hover:bg-slate-100 dark:hover:bg-white/5 text-slate-500'}`}
                   >
                     <span className="text-[10px] uppercase font-bold mb-1">{d.toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', '')}</span>
                     <span className="text-lg font-black">{d.getDate()}</span>
