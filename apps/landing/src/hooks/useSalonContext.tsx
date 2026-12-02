@@ -79,8 +79,8 @@ export function SalonProvider({ children }: SalonProviderProps) {
       setIsLoading(true)
       setError(null)
 
-      const { data: { session } } = await supabase.auth.getSession()
-      if (!session) {
+      const { data: { user }, error: authError } = await supabase.auth.getUser()
+      if (authError || !user) {
         setIsLoading(false)
         return
       }
@@ -89,7 +89,7 @@ export function SalonProvider({ children }: SalonProviderProps) {
       const { data: adminUser, error: adminError } = await supabase
         .from('admin_users')
         .select('*, salons(*)')
-        .eq('user_id', session.user.id)
+        .eq('user_id', user.id)
         .single()
 
       if (adminError) throw adminError
@@ -180,12 +180,12 @@ export function useSalonId() {
 
   useEffect(() => {
     const loadSalonId = async () => {
-      const { data: { session } } = await supabase.auth.getSession()
-      if (session) {
+      const { data: { user } } = await supabase.auth.getUser()
+      if (user) {
         const { data: adminUser } = await supabase
           .from('admin_users')
           .select('salon_id')
-          .eq('user_id', session.user.id)
+          .eq('user_id', user.id)
           .single()
 
         const userData = adminUser as { salon_id: string | null } | null

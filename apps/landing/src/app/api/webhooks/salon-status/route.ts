@@ -1,87 +1,98 @@
-import { NextResponse } from 'next/server';
-import { Resend } from 'resend';
-import { createClient } from '@supabase/supabase-js';
-import SalonStatusEmail from '@/emails/SalonStatusEmail';
+import { NextResponse } from 'next/server'
+import { z } from 'zod'
+import SalonStatusEmail from '@/emails/SalonStatusEmail'
+import { createAdminClient } from '@/lib/supabase/admin'
+import { resend, EMAIL_FROM } from '@/lib/resend'
+import { requireServerSuperadmin } from '@/lib/auth/tenant'
+import { AuthorizationError } from '@/lib/auth/authorization'
+import { log } from '@/lib/observability/logger'
+
+export const runtime = 'nodejs'
+export const dynamic = 'force-dynamic'
+
+const salonStatusSchema = z.object({
+  salonId: z.string().uuid('salonId inválido'),
+  status: z.enum(['active', 'inactive', 'suspended', 'overdue']),
+})
 
 export async function POST(request: Request) {
-  const resend = new Resend(process.env.RESEND_API_KEY || 're_dummy');
-  // Create Supabase admin client (bypasses RLS)
-  const supabaseAdmin = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL || 'http://localhost:54321',
-    process.env.SUPABASE_SERVICE_ROLE_KEY || 'dummy_key'
-  );
-
   try {
-    const { salonId, status } = await request.json();
+    // 1. Apenas superadmin autenticado pode disparar este endpoint
+    await requireServerSuperadmin()
 
-    if (!salonId || !status) {
+    const body = await request.json().catch(() => null)
+    const parsed = salonStatusSchema.safeParse(body)
+
+    if (!parsed.success) {
       return NextResponse.json(
-        { error: 'salonId and status are required' },
+        { error: parsed.error.issues[0]?.message || 'Payload inválido' },
         { status: 400 }
-      );
+      )
     }
+
+    const { salonId, status } = parsed.data
 
     if (!process.env.RESEND_API_KEY) {
-      console.warn('RESEND_API_KEY not configured. Simulating email sending.');
-      return NextResponse.json({ success: true, simulated: true });
+      log.warn('RESEND_API_KEY not configured. Simulating salon status email.', { salonId, status })
+      return NextResponse.json({ success: true, simulated: true })
     }
 
-    // 1. Get Salon details
+    const supabaseAdmin = createAdminClient()
+
     const { data: salon, error: salonError } = await supabaseAdmin
       .from('salons')
       .select('name')
       .eq('id', salonId)
-      .single();
+      .single()
 
     if (salonError || !salon) {
-      return NextResponse.json(
-        { error: 'Salon not found' },
-        { status: 404 }
-      );
+      return NextResponse.json({ error: 'Salon not found' }, { status: 404 })
     }
 
-    // 2. Get Owner details (find the admin_user for this salon)
     const { data: adminUser, error: adminError } = await supabaseAdmin
       .from('admin_users')
       .select('name, email')
       .eq('salon_id', salonId)
+      .order('created_at', { ascending: true })
       .limit(1)
-      .single();
+      .single()
 
-    if (adminError || !adminUser || !adminUser.email) {
+    if (adminError || !adminUser?.email) {
       return NextResponse.json(
         { error: 'Salon owner not found or missing email' },
         { status: 404 }
-      );
+      )
     }
 
-    // 3. Send Email via Resend
-    const subjectMap: Record<string, string> = {
+    const subjectMap: Record<typeof status, string> = {
       active: 'Sua conta na Poderosa Agenda foi ativada! 🎉',
       inactive: 'Aviso: Sua conta foi inativada',
       suspended: 'Aviso Importante: Conta Suspensa',
       overdue: 'Aviso de Pendência Financeira',
-    };
+    }
 
-    const subject = subjectMap[status] || 'Atualização na sua conta';
-
-    const data = await resend.emails.send({
-      from: 'Poderosa Agenda <suporte@poderosaagenda.com.br>', // Replace with verified domain
+    const { data, error: resendError } = await resend.emails.send({
+      from: EMAIL_FROM,
       to: adminUser.email,
-      subject: subject,
+      subject: subjectMap[status],
       react: SalonStatusEmail({
         salonName: salon.name,
         ownerName: adminUser.name,
-        status: status as any,
+        status,
       }),
-    });
+    })
 
-    return NextResponse.json({ success: true, data });
+    if (resendError) {
+      log.error('Resend error in salon-status webhook', new Error(resendError.message), { salonId, status })
+      return NextResponse.json({ error: 'Failed to deliver notification email' }, { status: 502 })
+    }
+
+    return NextResponse.json({ success: true, data })
   } catch (error) {
-    console.error('Error sending salon status email:', error);
-    return NextResponse.json(
-      { error: 'Internal server error' },
-      { status: 500 }
-    );
+    if (error instanceof AuthorizationError) {
+      return NextResponse.json({ error: error.message }, { status: error.statusCode })
+    }
+    log.error('Error sending salon status email', error instanceof Error ? error : undefined)
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
 }

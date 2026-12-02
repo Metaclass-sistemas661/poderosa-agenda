@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
+import { toLocalISODate } from '@/lib/formatters'
 import { AreaChart, Area, XAxis, YAxis, Tooltip as RechartsTooltip, ResponsiveContainer, PieChart, Pie, Cell, CartesianGrid, BarChart, Bar } from 'recharts'
 import {
   DollarSign,
@@ -155,7 +156,7 @@ export default function FinanceiroPage() {
     amount: '',
     description: '',
     payment_method: 'pix',
-    date: new Date().toISOString().split('T')[0],
+    date: toLocalISODate(),
     notes: ''
   })
 
@@ -183,27 +184,27 @@ export default function FinanceiroPage() {
 
     switch (filterPeriod) {
       case 'today':
-        startDate = new Date().toISOString().split('T')[0]
+        startDate = toLocalISODate()
         break
       case 'week': {
         const weekDate = new Date()
         weekDate.setDate(weekDate.getDate() - 7)
-        startDate = weekDate.toISOString().split('T')[0]
+        startDate = toLocalISODate(weekDate)
         break
       }
       case 'month': {
         const now = new Date()
-        startDate = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split('T')[0]
+        startDate = toLocalISODate(new Date(now.getFullYear(), now.getMonth(), 1))
         break
       }
       case 'year': {
         const now = new Date()
-        startDate = new Date(now.getFullYear(), 0, 1).toISOString().split('T')[0]
+        startDate = toLocalISODate(new Date(now.getFullYear(), 0, 1))
         break
       }
       default: {
         const now = new Date()
-        startDate = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split('T')[0]
+        startDate = toLocalISODate(new Date(now.getFullYear(), now.getMonth(), 1))
       }
     }
 
@@ -350,7 +351,7 @@ export default function FinanceiroPage() {
       amount: '',
       description: '',
       payment_method: 'pix',
-      date: new Date().toISOString().split('T')[0],
+      date: toLocalISODate(),
       notes: ''
     })
   }
@@ -394,7 +395,7 @@ export default function FinanceiroPage() {
     const d = new Date(now)
     d.setDate(d.getDate() - i)
     const dateStr = d.toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' })
-    const isoDate = d.toISOString().split('T')[0]
+    const isoDate = toLocalISODate(d)
 
     const dayIncome = filteredTransactions
       .filter(t => t.type === 'income' && t.date.startsWith(isoDate))

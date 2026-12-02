@@ -12,7 +12,7 @@ const navigation = [
   { name: 'Para Quem', href: '#para-quem' },
   { name: 'Vantagens', href: '#por-que-escolher' },
   { name: 'Planos', href: '#planos' },
-  { name: 'Sobre Nós', href: '/sobre' },
+  { name: 'Ajuda', href: '/ajuda' },
 ]
 
 export function Header() {

@@ -46,22 +46,27 @@ export function buildCSP(options?: {
     /** Domínios adicionais para scripts */
     additionalScriptDomains?: string[]
 }): string {
-    const supabaseProjectRef = process.env.NEXT_PUBLIC_SUPABASE_URL
-        ? new URL(process.env.NEXT_PUBLIC_SUPABASE_URL).host
-        : '*.supabase.co'
+    let supabaseProjectRef = '*.supabase.co'
+    if (process.env.NEXT_PUBLIC_SUPABASE_URL) {
+        try {
+            supabaseProjectRef = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL).host
+        } catch {
+            supabaseProjectRef = '*.supabase.co'
+        }
+    }
+    const isDev = process.env.NODE_ENV === 'development'
 
     const directives: CSPDirectives = {
         // Política padrão restritiva
         'default-src': ["'self'"],
 
-        // Scripts: apenas origin próprio + Next.js + nonce
+        // Scripts: self + inline Next.js hydration (unsafe-eval apenas em dev)
         'script-src': [
             "'self'",
-            "'unsafe-eval'",        // Necessário para Next.js dev mode
-            "'unsafe-inline'",      // Necessário para Next.js inline scripts
-            'https://cdn.jsdelivr.net',
+            isDev ? "'unsafe-eval'" : '',
+            "'unsafe-inline'",
             ...(options?.additionalScriptDomains || []),
-        ],
+        ].filter(Boolean),
 
         // Estilos: self + unsafe-inline (Tailwind/CSS-in-JS)
         'style-src': [
@@ -131,6 +136,10 @@ export function buildCSP(options?: {
         ],
     }
 
+    if (process.env.NODE_ENV === 'production') {
+        directives['upgrade-insecure-requests'] = []
+    }
+
     // Adicionar report-uri se fornecido
     if (options?.reportUri) {
         directives['report-uri'] = [options.reportUri]
@@ -138,9 +147,9 @@ export function buildCSP(options?: {
 
     // Construir string CSP
     const cspString = Object.entries(directives)
-        .filter(([, values]) => values.length > 0)
+        .filter(([directive, values]) => values.length > 0 || directive === 'upgrade-insecure-requests')
         .map(([directive, values]) => {
-            return `${directive} ${values.join(' ')}`
+            return values.length > 0 ? `${directive} ${values.join(' ')}` : directive
         })
         .join('; ')
 

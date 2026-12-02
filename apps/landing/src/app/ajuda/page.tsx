@@ -250,7 +250,7 @@ export default function AjudaPage() {
                 
                 {/* Documentation Link */}
                 <Link
-                  href="/documentacao"
+                  href="/ajuda"
                   className="group flex items-start p-6 rounded-3xl border border-slate-200 bg-white hover:shadow-lg transition-all"
                 >
                   <div className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-600 group-hover:bg-primary-50 group-hover:text-primary-600 transition-colors mb-4">

@@ -62,13 +62,13 @@ export default function ConfiguracoesPage() {
 
   useEffect(() => {
     const loadProfile = async () => {
-      const { data: { session } } = await supabase.auth.getSession()
+      const { data: { user } } = await supabase.auth.getUser()
       
-      if (session?.user) {
+      if (user) {
         const { data: adminUser } = await supabase
           .from('admin_users')
           .select('name, email, role, created_at')
-          .eq('user_id', session.user.id)
+          .eq('user_id', user.id)
           .single() as { data: { name: string; email: string; role: string; created_at: string } | null }
 
         if (adminUser) {
@@ -77,7 +77,7 @@ export default function ConfiguracoesPage() {
             email: adminUser.email,
             role: adminUser.role,
             createdAt: new Date(adminUser.created_at).toLocaleDateString('pt-BR'),
-            avatarUrl: session.user.user_metadata?.avatar_url || '',
+            avatarUrl: user.user_metadata?.avatar_url || '',
           })
         }
 
@@ -114,11 +114,11 @@ export default function ConfiguracoesPage() {
       }
 
       setIsUploadingAvatar(true)
-      const { data: { session } } = await supabase.auth.getSession()
-      if (!session?.user) throw new Error('Not authenticated')
+      const { data: { user } } = await supabase.auth.getUser()
+      if (!user) throw new Error('Not authenticated')
 
-      const fileExt = file.name.split('.').pop()
-      const filePath = `admin_avatars/${session.user.id}/${Math.random()}.${fileExt}`
+      const fileExt = file.name.split('.').pop() || 'png'
+      const filePath = `admin_avatars/${user.id}/${crypto.randomUUID()}.${fileExt}`
 
       const { error: uploadError } = await supabase.storage
         .from('avatars')
@@ -152,13 +152,13 @@ export default function ConfiguracoesPage() {
     setMessage(null)
 
     try {
-      const { data: { session } } = await supabase.auth.getSession()
+      const { data: { user } } = await supabase.auth.getUser()
       
-      if (session?.user) {
+      if (user) {
         const { error } = await (supabase
           .from('admin_users') as any)
           .update({ name: profile.name, updated_at: new Date().toISOString() })
-          .eq('user_id', session.user.id)
+          .eq('user_id', user.id)
 
         if (error) throw error
         setMessage({ type: 'success', text: 'Perfil atualizado!' })
@@ -186,12 +186,12 @@ export default function ConfiguracoesPage() {
     setMessage(null)
 
     try {
-      const { data: { session } } = await supabase.auth.getSession()
+      const { data: { user } } = await supabase.auth.getUser()
       
-      if (!session?.user?.email) throw new Error('Sessão não encontrada')
+      if (!user?.email) throw new Error('Sessão não encontrada')
 
       const { error: signInError } = await supabase.auth.signInWithPassword({
-        email: session.user.email,
+        email: user.email,
         password: passwords.current,
       })
 

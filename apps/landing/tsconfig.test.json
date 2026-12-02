@@ -1,0 +1,23 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "outDir": "./.test-dist",
+    "rootDir": ".",
+    "module": "commonjs",
+    "moduleResolution": "node",
+    "incremental": false,
+    "isolatedModules": false,
+    "sourceMap": false
+  },
+  "include": [
+    "src/lib/security/url.ts",
+    "src/lib/security/crypto.ts",
+    "src/lib/search/security.ts",
+    "src/lib/observability/logger.ts",
+    "src/lib/rate-limit/index.ts",
+    "src/lib/formatters.ts",
+    "test/**/*.ts"
+  ],
+  "exclude": ["node_modules", ".next", ".test-dist"]
+}

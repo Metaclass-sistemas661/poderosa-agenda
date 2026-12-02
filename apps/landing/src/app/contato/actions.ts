@@ -14,11 +14,13 @@
 // ============================================================================
 
 import { z } from 'zod'
+import crypto from 'node:crypto'
 import { headers } from 'next/headers'
 import { createClient } from '@supabase/supabase-js'
 import { render } from '@react-email/render'
 import { resend, EMAIL_FROM } from '@/lib/resend'
 import { checkRateLimit, type RateLimitConfig } from '@/lib/rate-limit'
+import { log } from '@/lib/observability/logger'
 import ContactNotificationEmail from '@/emails/ContactNotificationEmail'
 import ContactConfirmationEmail from '@/emails/ContactConfirmationEmail'
 
@@ -39,7 +41,7 @@ export type ContactFormData = {
 export type ContactFormResult = {
   success: boolean
   message: string
-  code?: 'SUCCESS' | 'VALIDATION_ERROR' | 'RATE_LIMIT' | 'HONEYPOT_DETECTED' | 'DATABASE_ERROR' | 'EMAIL_ERROR' | 'UNKNOWN_ERROR'
+  code?: 'SUCCESS' | 'VALIDATION_ERROR' | 'RATE_LIMIT' | 'DATABASE_ERROR' | 'EMAIL_ERROR' | 'UNKNOWN_ERROR'
   fieldErrors?: {
     name?: string
     email?: string
@@ -273,19 +275,18 @@ export async function submitContactForm(data: ContactFormData): Promise<ContactF
   const clientIP = await getClientIP()
   const userAgent = await getUserAgent()
 
-  console.log('[Contact] Processing submission from IP:', clientIP)
+  log.info('[Contact] Processing submission', { ip: clientIP })
 
   // =========================================================================
-  // 1. HONEYPOT CHECK
+  // 1. HONEYPOT CHECK (silent deception)
   // =========================================================================
   if (data.website && data.website.trim() !== '') {
-    console.warn('[Contact] Honeypot triggered - bot detected', { ip: clientIP })
+    log.securityEvent('Contact honeypot triggered', 'low', { ip: clientIP })
 
-    // Retorna sucesso falso para não alertar o bot
     return {
       success: true,
       message: 'Mensagem enviada com sucesso! Entraremos em contato em breve.',
-      code: 'HONEYPOT_DETECTED'
+      code: 'SUCCESS'
     }
   }
 
@@ -413,7 +414,7 @@ export async function submitContactForm(data: ContactFormData): Promise<ContactF
 
   // Generate a temporary ID if we don't have one from the database
   if (!messageId) {
-    messageId = `temp-${Date.now()}-${Math.random().toString(36).substring(7)}`
+    messageId = `temp-${crypto.randomUUID()}`
   }
 
   // =========================================================================
@@ -459,9 +460,9 @@ export async function submitContactForm(data: ContactFormData): Promise<ContactF
   // =========================================================================
   const duration = Date.now() - startTime
 
-  console.log('[Contact] Submission completed', {
+  log.info('[Contact] Submission completed', {
     messageId,
-    duration: `${duration}ms`,
+    durationMs: duration,
     teamEmailSent: teamEmailResult.success,
     confirmationSent: confirmationResult.success,
     ip: clientIP

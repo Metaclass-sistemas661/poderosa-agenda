@@ -85,14 +85,14 @@ export function AppearanceProvider({ children }: { children: React.ReactNode }) 
 
   const loadSettings = async () => {
     try {
-      const { data: session } = await supabase.auth.getSession()
-      if (!session?.session?.user) return
+      const { data: { user } } = await supabase.auth.getUser()
+      if (!user) return
 
       // Obter salon_id
       const { data: adminUser } = await supabase
         .from('admin_users')
         .select('salon_id')
-        .eq('user_id', session.session.user.id)
+        .eq('user_id', user.id)
         .single()
 
       if (!adminUser || !adminUser.salon_id) return

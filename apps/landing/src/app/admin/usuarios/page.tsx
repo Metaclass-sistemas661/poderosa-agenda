@@ -25,6 +25,8 @@ import {
 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { getSafeErrorMessage } from '@/lib/errors/toast'
+import { formatCPF, formatPhone, formatDate, validateCPF } from '@/lib/formatters'
+import { createAdminPanelUser, updateAdminPanelUser, deleteAdminPanelUser } from '@/app/actions/users'
 import type { Json } from '@/lib/database.types'
 
 // Enterprise-grade Admin User role type
@@ -67,45 +69,6 @@ const roleConfig: Record<AdminUserRole, { label: string; color: string; gradient
   viewer: { label: 'Visualização', color: 'bg-gray-500/20 text-gray-400 border-gray-500/30', gradient: 'from-gray-500 to-gray-600' },
 }
 
-// Funções de validação e formatação
-const formatCPF = (value: string) => {
-  const numbers = value.replace(/\D/g, '').slice(0, 11)
-  return numbers
-    .replace(/(\d{3})(\d)/, '$1.$2')
-    .replace(/(\d{3})(\d)/, '$1.$2')
-    .replace(/(\d{3})(\d{1,2})$/, '$1-$2')
-}
-
-const formatPhone = (value: string) => {
-  const numbers = value.replace(/\D/g, '').slice(0, 11)
-  if (numbers.length <= 10) {
-    return numbers
-      .replace(/(\d{2})(\d)/, '($1) $2')
-      .replace(/(\d{4})(\d)/, '$1-$2')
-  }
-  return numbers
-    .replace(/(\d{2})(\d)/, '($1) $2')
-    .replace(/(\d{5})(\d)/, '$1-$2')
-}
-
-const validateCPF = (cpf: string): boolean => {
-  const numbers = cpf.replace(/\D/g, '')
-  if (numbers.length !== 11) return false
-  if (/^(\d)\1+$/.test(numbers)) return false
-
-  let sum = 0
-  for (let i = 0; i < 9; i++) sum += parseInt(numbers[i]) * (10 - i)
-  let digit = (sum * 10) % 11
-  if (digit === 10) digit = 0
-  if (digit !== parseInt(numbers[9])) return false
-
-  sum = 0
-  for (let i = 0; i < 10; i++) sum += parseInt(numbers[i]) * (11 - i)
-  digit = (sum * 10) % 11
-  if (digit === 10) digit = 0
-  return digit === parseInt(numbers[10])
-}
-
 const validateEmail = (email: string): boolean => {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
 }
@@ -145,9 +108,9 @@ export default function UsuariosPage() {
   const fetchUsers = async () => {
     setIsLoading(true)
 
-    const { data: { session } } = await supabase.auth.getSession()
-    if (session) {
-      setCurrentUserId(session.user.id)
+    const { data: { user: authUser } } = await supabase.auth.getUser()
+    if (authUser) {
+      setCurrentUserId(authUser.id)
     }
 
     const { data, error } = await supabase
@@ -247,30 +210,22 @@ export default function UsuariosPage() {
   const handleSaveEdit = async () => {
     if (!selectedUser) return
     setIsSaving(true)
-    const { error } = await (supabase.from('admin_users') as any)
-      .update({
-        name: editForm.name,
-        role: editForm.role,
-        cpf: editForm.cpf ? editForm.cpf.replace(/\D/g, '') : null,
-        phone: editForm.phone ? editForm.phone.replace(/\D/g, '') : null,
-        salon_id: editForm.salon_id || null,
-        updated_at: new Date().toISOString()
-      })
-      .eq('id', selectedUser.id)
 
-    if (!error) {
-      setUsers(prev => prev.map(u => u.id === selectedUser.id ? {
-        ...u,
-        name: editForm.name,
-        role: editForm.role,
-        cpf: editForm.cpf ? editForm.cpf.replace(/\D/g, '') : null,
-        phone: editForm.phone ? editForm.phone.replace(/\D/g, '') : null,
-        salon_id: editForm.salon_id || null
-      } : u))
+    const res = await updateAdminPanelUser({
+      id: selectedUser.id,
+      name: editForm.name,
+      role: editForm.role,
+      cpf: editForm.cpf || null,
+      phone: editForm.phone || null,
+      salon_id: editForm.salon_id || null,
+    })
+
+    if (res.success && res.data) {
+      setUsers(prev => prev.map(u => u.id === selectedUser.id ? { ...u, ...(res.data as AdminUser) } : u))
       setMessage({ type: 'success', text: 'Usuário atualizado!' })
       setShowEditDrawer(false)
     } else {
-      setMessage({ type: 'error', text: 'Erro ao atualizar.' })
+      setMessage({ type: 'error', text: res.error || 'Erro ao atualizar.' })
     }
 
     setIsSaving(false)
@@ -287,24 +242,21 @@ export default function UsuariosPage() {
     if (!selectedUser) return
     setIsSaving(true)
 
-    const { error } = await supabase
-      .from('admin_users')
-      .delete()
-      .eq('id', selectedUser.id)
+    const res = await deleteAdminPanelUser(selectedUser.id)
 
-    if (!error) {
+    if (res.success) {
       setUsers(prev => prev.filter(u => u.id !== selectedUser.id))
       setMessage({ type: 'success', text: 'Usuário excluído!' })
       setShowDeleteModal(false)
     } else {
-      setMessage({ type: 'error', text: 'Erro ao excluir.' })
+      setMessage({ type: 'error', text: res.error || 'Erro ao excluir.' })
     }
 
     setIsSaving(false)
     setTimeout(() => setMessage(null), 3000)
   }
 
-  // Criar usuário
+  // Criar usuário via Server Action (service_role + rollback + email)
   const handleCreate = async () => {
     const isValid = await validateCreateForm()
     if (!isValid) return
@@ -312,66 +264,37 @@ export default function UsuariosPage() {
     setIsSaving(true)
 
     try {
-      // Criar usuário no Supabase Auth
-      const { data: authData, error: authError } = await supabase.auth.admin.createUser({
+      const role = createForm.role === 'superadmin' ? 'admin' : createForm.role
+      const res = await createAdminPanelUser({
+        name: createForm.name,
         email: createForm.email,
-        password: Math.random().toString(36).slice(-12) + 'Aa1!',
-        email_confirm: true,
+        cpf: createForm.cpf || null,
+        phone: createForm.phone || null,
+        role,
+        salon_id: createForm.salon_id || null,
       })
 
-      if (authError) {
-        // Fallback: criar apenas na tabela admin_users sem auth
-        const { data, error } = await (supabase.from('admin_users') as any)
-          .insert({
-            name: createForm.name,
-            email: createForm.email,
-            cpf: createForm.cpf ? createForm.cpf.replace(/\D/g, '') : null,
-            phone: createForm.phone ? createForm.phone.replace(/\D/g, '') : null,
-            role: createForm.role,
-            salon_id: createForm.salon_id || null,
-          })
-          .select()
-          .single()
-
-        if (error) {
-          if (error.code === '23505') {
-            setErrors({ email: 'Email ou CPF já cadastrado' })
-          } else {
-            setMessage({ type: 'error', text: getSafeErrorMessage(error, 'criar usuário') })
-          }
-        } else if (data) {
-          setUsers(prev => [data, ...prev])
-          setMessage({ type: 'success', text: 'Usuário criado! (Envie as credenciais manualmente)' })
-          setShowCreateDrawer(false)
-          setCreateForm({ name: '', email: '', cpf: '', phone: '', role: 'admin', salon_id: '' })
-          setErrors({})
+      if (!res.success || !res.data) {
+        if (res.error?.toLowerCase().includes('cadastrado')) {
+          setErrors({ email: res.error })
+        } else {
+          setMessage({ type: 'error', text: res.error || getSafeErrorMessage(new Error('create_user'), 'criar usuário') })
         }
-      } else if (authData.user) {
-        // Usuário criado no Auth, agora criar na tabela
-        const { data, error } = await (supabase.from('admin_users') as any)
-          .insert({
-            user_id: authData.user.id,
-            name: createForm.name,
-            email: createForm.email,
-            cpf: createForm.cpf ? createForm.cpf.replace(/\D/g, '') : null,
-            phone: createForm.phone ? createForm.phone.replace(/\D/g, '') : null,
-            role: createForm.role,
-            salon_id: createForm.salon_id || null,
-          })
-          .select()
-          .single()
-
-        if (!error && data) {
-          setUsers(prev => [data, ...prev])
-          setMessage({ type: 'success', text: 'Usuário criado! Email de acesso enviado.' })
-          setShowCreateDrawer(false)
-          setCreateForm({ name: '', email: '', cpf: '', phone: '', role: 'admin', salon_id: '' })
-          setErrors({})
-        }
+      } else {
+        setUsers(prev => [res.data as AdminUser, ...prev])
+        setMessage({
+          type: 'success',
+          text: res.emailSent
+            ? 'Usuário criado! E-mail de acesso enviado.'
+            : 'Usuário criado no sistema com segurança.',
+        })
+        setShowCreateDrawer(false)
+        setCreateForm({ name: '', email: '', cpf: '', phone: '', role: 'admin', salon_id: '' })
+        setErrors({})
       }
     } catch (err) {
       console.error('Erro:', err)
-      setMessage({ type: 'error', text: 'Erro de conexão.' })
+      setMessage({ type: 'error', text: 'Erro ao conectar com o servidor.' })
     }
 
     setIsSaving(false)
@@ -383,12 +306,6 @@ export default function UsuariosPage() {
     u.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
     u.email.toLowerCase().includes(searchTerm.toLowerCase())
   )
-
-  const formatDate = (dateStr: string) => {
-    return new Date(dateStr).toLocaleDateString('pt-BR', {
-      day: '2-digit', month: 'short', year: 'numeric',
-    })
-  }
 
   return (
     <div className="p-4 lg:p-6 space-y-6">

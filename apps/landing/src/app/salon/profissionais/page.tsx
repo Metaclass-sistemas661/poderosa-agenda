@@ -13,6 +13,7 @@ import { supabase } from '@/lib/supabase'
 import { getSafeErrorMessage } from '@/lib/errors/toast'
 import { useSalonLayout } from '@/contexts/SalonLayoutContext'
 import { useViaCEP } from '@/hooks/useViaCEP'
+import { toLocalISODate } from '@/lib/formatters'
 import {
   AreaChart, Area, XAxis, CartesianGrid, Tooltip, ResponsiveContainer
 } from 'recharts'
@@ -160,7 +161,7 @@ export default function ProfissionaisDashboard() {
   const fetchData = async () => {
     if (!salonId) return
     setIsLoading(true)
-    const startOfMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().split('T')[0]
+    const startOfMonth = toLocalISODate(new Date(new Date().getFullYear(), new Date().getMonth(), 1))
 
     const [profRes, apptRes] = await Promise.all([
       supabase.from('professionals').select('*').eq('salon_id', salonId).order('name'),
@@ -295,7 +296,7 @@ export default function ProfissionaisDashboard() {
   for (let i = daysToSubtract; i >= -1; i--) {
     const d = new Date(now)
     d.setDate(now.getDate() - i)
-    const dateStr = d.toISOString().split('T')[0]
+    const dateStr = toLocalISODate(d)
     const dayAppts = appointments.filter(a => a.scheduled_date === dateStr)
     chartData.push({
       date: d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }),

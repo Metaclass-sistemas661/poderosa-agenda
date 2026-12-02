@@ -32,7 +32,8 @@ export class AsaasGateway implements PaymentGateway {
           value: request.amount,
           dueDate: dueDate.toISOString().split('T')[0],
           description: request.description,
-        })
+        }),
+        signal: AbortSignal.timeout(10000),
       })
 
       const data = await response.json()
@@ -42,11 +43,16 @@ export class AsaasGateway implements PaymentGateway {
       }
 
       // Buscar o QR Code da cobrança criada
-      const qrCodeResponse = await fetch(`${this.baseUrl}/payments/${data.id}/pixQrCode`, {
+      const qrCodeResponse = await fetch(`${this.baseUrl}/payments/${encodeURIComponent(data.id)}/pixQrCode`, {
         method: 'GET',
-        headers: { 'access_token': this.apiKey }
+        headers: { 'access_token': this.apiKey },
+        signal: AbortSignal.timeout(10000),
       })
       const qrCodeData = await qrCodeResponse.json()
+
+      if (!qrCodeResponse.ok) {
+        throw new Error(qrCodeData.errors?.[0]?.description || 'Asaas API Error fetching QR Code')
+      }
 
       log.info('Asaas Pix Charge created', { chargeId: data.id })
 
@@ -74,17 +80,29 @@ export class AsaasGateway implements PaymentGateway {
         name: request.customerName,
         email: request.customerEmail,
         cpfCnpj: request.customerDocument
-      })
+      }),
+      signal: AbortSignal.timeout(10000),
     })
-    return await response.json()
+    const data = await response.json()
+    if (!response.ok || !data?.id) {
+      throw new Error(data?.errors?.[0]?.description || 'Asaas API Error creating customer')
+    }
+    return data
   }
 
   async checkPaymentStatus(chargeId: string): Promise<'PENDING' | 'PAID' | 'EXPIRED' | 'CANCELLED'> {
-    const response = await fetch(`${this.baseUrl}/payments/${chargeId}`, {
+    if (!this.apiKey) throw new Error('Asaas is not initialized')
+
+    const response = await fetch(`${this.baseUrl}/payments/${encodeURIComponent(chargeId)}`, {
       method: 'GET',
-      headers: { 'access_token': this.apiKey }
+      headers: { 'access_token': this.apiKey },
+      signal: AbortSignal.timeout(10000),
     })
     const data = await response.json()
+
+    if (!response.ok) {
+      throw new Error(data?.errors?.[0]?.description || `Asaas checkPaymentStatus failed (${response.status})`)
+    }
     
     if (data.status === 'RECEIVED' || data.status === 'CONFIRMED') return 'PAID'
     if (data.status === 'OVERDUE') return 'EXPIRED'
@@ -117,7 +135,8 @@ export class AsaasGateway implements PaymentGateway {
           value: request.amount,
           dueDateLimitDays: 3,
           externalReference: request.referenceId
-        })
+        }),
+        signal: AbortSignal.timeout(10000),
       })
 
       const data = await response.json()

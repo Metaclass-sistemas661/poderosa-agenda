@@ -41,6 +41,7 @@ export interface Database {
           address_street: string | null
           address_number: string | null
           address_neighborhood: string | null
+          plan_type: 'monthly' | 'annual' | null
           created_at: string
           updated_at: string
         }
@@ -71,6 +72,7 @@ export interface Database {
           address_street?: string | null
           address_number?: string | null
           address_neighborhood?: string | null
+          plan_type?: 'monthly' | 'annual' | null
           created_at?: string
           updated_at?: string
         }
@@ -101,6 +103,7 @@ export interface Database {
           address_street?: string | null
           address_number?: string | null
           address_neighborhood?: string | null
+          plan_type?: 'monthly' | 'annual' | null
           created_at?: string
           updated_at?: string
         }
@@ -128,6 +131,7 @@ export interface Database {
           address_number: string | null
           address_neighborhood: string | null
           owner_id: string | null
+          deleted_at: string | null
           created_at: string
           updated_at: string
         }
@@ -150,6 +154,7 @@ export interface Database {
           address_number?: string | null
           address_neighborhood?: string | null
           owner_id?: string | null
+          deleted_at?: string | null
           created_at?: string
           updated_at?: string
         }
@@ -172,6 +177,7 @@ export interface Database {
           address_number?: string | null
           address_neighborhood?: string | null
           owner_id?: string | null
+          deleted_at?: string | null
           created_at?: string
           updated_at?: string
         }
@@ -939,7 +945,7 @@ export interface Database {
           to_email: string
           subject: string
           html_body: string
-          status: 'pending' | 'sent' | 'failed'
+          status: 'pending' | 'processing' | 'sent' | 'failed'
           attempts: number
           last_error: string | null
           created_at: string
@@ -950,7 +956,7 @@ export interface Database {
           to_email: string
           subject: string
           html_body: string
-          status?: 'pending' | 'sent' | 'failed'
+          status?: 'pending' | 'processing' | 'sent' | 'failed'
           attempts?: number
           last_error?: string | null
           created_at?: string
@@ -961,13 +967,158 @@ export interface Database {
           to_email?: string
           subject?: string
           html_body?: string
-          status?: 'pending' | 'sent' | 'failed'
+          status?: 'pending' | 'processing' | 'sent' | 'failed'
           attempts?: number
           last_error?: string | null
           created_at?: string
           updated_at?: string
         }
         Relationships: []
+      }
+      integration_credentials: {
+        Row: {
+          id: string
+          salon_id: string
+          provider: string
+          credential_type: string
+          encrypted_token: string
+          expires_at: string | null
+          metadata: Json
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          salon_id: string
+          provider: string
+          credential_type: string
+          encrypted_token: string
+          expires_at?: string | null
+          metadata?: Json
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          salon_id?: string
+          provider?: string
+          credential_type?: string
+          encrypted_token?: string
+          expires_at?: string | null
+          metadata?: Json
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "integration_credentials_salon_id_fkey"
+            columns: ["salon_id"]
+            isOneToOne: false
+            referencedRelation: "salons"
+            referencedColumns: ["id"]
+          }
+        ]
+      }
+      webhooks_outbound: {
+        Row: {
+          id: string
+          salon_id: string
+          url: string
+          events: string[]
+          is_active: boolean
+          encrypted_secret: string
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          salon_id: string
+          url: string
+          events: string[]
+          is_active?: boolean
+          encrypted_secret: string
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          salon_id?: string
+          url?: string
+          events?: string[]
+          is_active?: boolean
+          encrypted_secret?: string
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "webhooks_outbound_salon_id_fkey"
+            columns: ["salon_id"]
+            isOneToOne: false
+            referencedRelation: "salons"
+            referencedColumns: ["id"]
+          }
+        ]
+      }
+      webhook_delivery_logs: {
+        Row: {
+          id: string
+          webhook_id: string
+          salon_id: string
+          event_type: string
+          payload: Json
+          status: string
+          http_status: number | null
+          error_message: string | null
+          delivery_attempts: number
+          next_retry_at: string | null
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          webhook_id: string
+          salon_id: string
+          event_type: string
+          payload: Json
+          status: string
+          http_status?: number | null
+          error_message?: string | null
+          delivery_attempts?: number
+          next_retry_at?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          webhook_id?: string
+          salon_id?: string
+          event_type?: string
+          payload?: Json
+          status?: string
+          http_status?: number | null
+          error_message?: string | null
+          delivery_attempts?: number
+          next_retry_at?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "webhook_delivery_logs_webhook_id_fkey"
+            columns: ["webhook_id"]
+            isOneToOne: false
+            referencedRelation: "webhooks_outbound"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "webhook_delivery_logs_salon_id_fkey"
+            columns: ["salon_id"]
+            isOneToOne: false
+            referencedRelation: "salons"
+            referencedColumns: ["id"]
+          }
+        ]
       }
       // Payment Webhooks - Idempotency table for webhook processing
       payment_webhooks: {
@@ -1098,9 +1249,61 @@ export interface Database {
         Args: {
           p_request_id: string
           p_auth_user_id: string
-          p_actor_id: string
+          p_actor_id?: string | null
+          p_payment?: Json | null
         }
-        Returns: void
+        Returns: Json
+      }
+      claim_pending_emails: {
+        Args: {
+          p_limit?: number
+        }
+        Returns: Array<{
+          id: string
+          to_email: string
+          subject: string
+          html_body: string
+          status: 'pending' | 'processing' | 'sent' | 'failed'
+          attempts: number
+          last_error: string | null
+          created_at: string
+          updated_at: string
+        }>
+      }
+      encrypt_secret: {
+        Args: {
+          p_secret: string
+          p_key: string
+        }
+        Returns: string
+      }
+      decrypt_secret: {
+        Args: {
+          p_encrypted: string
+          p_key: string
+        }
+        Returns: string
+      }
+      upsert_integration_credential: {
+        Args: {
+          p_salon_id: string
+          p_provider: string
+          p_credential_type: string
+          p_token: string
+          p_key: string
+          p_metadata?: Json
+        }
+        Returns: Json
+      }
+      upsert_webhook_outbound: {
+        Args: {
+          p_salon_id: string
+          p_url: string
+          p_events: string[]
+          p_secret: string
+          p_key: string
+        }
+        Returns: Json
       }
       mark_password_changed: {
         Args: {

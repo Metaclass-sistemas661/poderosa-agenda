@@ -108,9 +108,12 @@ export function escapePostgresLike(term: string): string {
  * @returns Termo limpo
  */
 export function removeSpecialChars(term: string): string {
-    // Remove caracteres SQL perigosos mantendo acentos e espaços
+    // Remove caracteres SQL e delimitadores PostgREST (.or/.and) perigosos mantendo acentos, @, . e espaços
     return term
-        .replace(/['";\-\-\/\*\[\]\\]/g, '')
+        .replace(/['";*\[\]\\,(){}]/g, '')
+        .replace(/--+/g, ' ')
+        .replace(/\/\*|\*\//g, '')
+        .replace(/[\x00-\x1F\x7F]/g, '')
         .replace(/\s+/g, ' ')
         .trim()
 }
@@ -205,13 +208,18 @@ export interface SearchConfig {
  * query.or(orClause)
  * ```
  */
+const SAFE_COLUMN_NAME_REGEX = /^[a-zA-Z0-9_]+$/
+
 export function buildSearchOrClause(config: SearchConfig): string | null {
     const sanitized = sanitizeSearchTerm(config.term)
     if (!sanitized) return null
 
+    const safeColumns = config.columns.filter(col => SAFE_COLUMN_NAME_REGEX.test(col))
+    if (safeColumns.length === 0) return null
+
     const term = config.exactMatch ? sanitized : `%${sanitized}%`
 
-    return config.columns
+    return safeColumns
         .map(col => `${col}.ilike.${term}`)
         .join(',')
 }
@@ -227,9 +235,12 @@ export function buildSearchFilters(config: SearchConfig): Array<{
     const sanitized = sanitizeSearchTerm(config.term)
     if (!sanitized) return []
 
+    const safeColumns = config.columns.filter(col => SAFE_COLUMN_NAME_REGEX.test(col))
+    if (safeColumns.length === 0) return []
+
     const term = config.exactMatch ? sanitized : `%${sanitized}%`
 
-    return config.columns.map(column => ({
+    return safeColumns.map(column => ({
         column,
         operator: 'ilike' as const,
         value: term

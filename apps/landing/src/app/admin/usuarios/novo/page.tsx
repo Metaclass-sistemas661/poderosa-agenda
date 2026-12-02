@@ -7,69 +7,41 @@ import {
   ArrowLeft,
   User,
   Mail,
-  Phone,
   Building2,
   MapPin,
   Key,
-  Eye,
-  EyeOff,
   Loader2,
   Check,
   AlertCircle,
-  Shield,
-  Calendar,
   CreditCard,
-  Users,
-  Settings,
   Sparkles,
 } from 'lucide-react'
-import { supabase } from '@/lib/supabase'
+import { createSalonManual } from '@/app/actions/provisioning'
 
 export default function NovoUsuarioPage() {
   const router = useRouter()
   const [isLoading, setIsLoading] = useState(false)
-  const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState(false)
   const [step, setStep] = useState(1)
-  
+
   const [formData, setFormData] = useState({
-    // Dados do Salão
     salonName: '',
     cnpj: '',
-    
-    // Dados do Proprietário
     ownerName: '',
     ownerCpf: '',
     email: '',
     phone: '',
-    
-    // Endereço
     address: '',
     city: '',
     state: '',
-    
-    // Credenciais
-    password: '',
-    confirmPassword: '',
-    
-    // Plano
-    plan: 'basic' as 'basic' | 'pro' | 'enterprise',
+    plan: 'monthly' as 'monthly' | 'annual',
     professionalsCount: '1-3',
-    
-    // Configurações
-    sendWelcomeEmail: true,
-    activateImmediately: true,
   })
 
   const handleSubmit = async () => {
-    if (formData.password !== formData.confirmPassword) {
-      setError('As senhas não coincidem.')
-      return
-    }
-
-    if (formData.password.length < 6) {
-      setError('A senha deve ter pelo menos 6 caracteres.')
+    if (!formData.salonName || !formData.ownerName || !formData.email || !formData.phone || !formData.city || !formData.state) {
+      setError('Preencha todos os campos obrigatórios antes de criar o salão.')
       return
     }
 
@@ -77,69 +49,30 @@ export default function NovoUsuarioPage() {
     setError('')
 
     try {
-      // 1. Criar usuário no Auth
-      const { data: authData, error: authError } = await supabase.auth.signUp({
+      const result = await createSalonManual({
+        salon_name: formData.salonName,
+        owner_name: formData.ownerName,
         email: formData.email,
-        password: formData.password,
-        options: {
-          data: {
-            name: formData.ownerName,
-            salon_name: formData.salonName,
-          },
-          emailRedirectTo: `${window.location.origin}/login`,
-        }
+        phone: formData.phone,
+        city: formData.city,
+        state: formData.state,
+        professionals: formData.professionalsCount,
+        plan_type: formData.plan,
       })
 
-      if (authError) {
-        if (authError.message.includes('already registered')) {
-          setError('Este email já está cadastrado no sistema.')
-        } else {
-          setError(authError.message)
-        }
-        setIsLoading(false)
-        return
-      }
-
-      if (!authData.user) {
-        setError('Erro ao criar conta de acesso.')
-        setIsLoading(false)
-        return
-      }
-
-      // 2. Criar registro do salão
-      const { error: salonError } = await (supabase.from('salons') as any)
-        .insert({
-          name: formData.salonName,
-          cnpj: formData.cnpj || null,
-          owner_name: formData.ownerName,
-          owner_cpf: formData.ownerCpf || null,
-          email: formData.email,
-          phone: formData.phone,
-          address: formData.address || null,
-          city: formData.city,
-          state: formData.state,
-          plan: formData.plan,
-          professionals_count: formData.professionalsCount,
-          status: formData.activateImmediately ? 'active' : 'inactive',
-        })
-
-      if (salonError) {
-        console.error('Erro ao criar salão:', salonError)
-        setError('Conta criada mas erro ao registrar dados do salão.')
+      if (!result.success) {
+        setError(result.error || 'Erro ao iniciar provisionamento do salão.')
         setIsLoading(false)
         return
       }
 
       setSuccess(true)
-      
-      // Redirecionar após 2 segundos
+
       setTimeout(() => {
         router.push('/admin/saloes')
       }, 2000)
-
-    } catch (err) {
-      console.error('Erro:', err)
-      setError('Erro ao criar usuário. Tente novamente.')
+    } catch {
+      setError('Erro ao criar salão. Tente novamente.')
     }
 
     setIsLoading(false)
@@ -150,13 +83,12 @@ export default function NovoUsuarioPage() {
     { number: 2, title: 'Proprietário', icon: User },
     { number: 3, title: 'Endereço', icon: MapPin },
     { number: 4, title: 'Plano', icon: CreditCard },
-    { number: 5, title: 'Acesso', icon: Key },
+    { number: 5, title: 'Revisão', icon: Key },
   ]
 
   const plans = [
-    { id: 'basic', name: 'Básico', price: 'R$ 79/mês', features: ['Até 3 profissionais', 'Agendamento online', 'Relatórios básicos'] },
-    { id: 'pro', name: 'Profissional', price: 'R$ 149/mês', features: ['Até 10 profissionais', 'WhatsApp integrado', 'Relatórios avançados'] },
-    { id: 'enterprise', name: 'Enterprise', price: 'R$ 299/mês', features: ['Profissionais ilimitados', 'Multi-unidades', 'Suporte prioritário'] },
+    { id: 'monthly', name: 'Mensal', price: 'R$ 49,90/mês', features: ['Agenda online completa', 'Gestão financeira e comissões', 'Cobrança recorrente mensal'] },
+    { id: 'annual', name: 'Anual', price: 'R$ 478,80/ano', features: ['Economia anual (R$ 39,90/mês)', 'Gestão completa de profissionais', 'Suporte prioritário'] },
   ]
 
   if (success) {
@@ -170,9 +102,9 @@ export default function NovoUsuarioPage() {
           <div className="w-20 h-20 bg-emerald-500/20 rounded-full flex items-center justify-center mx-auto mb-6">
             <Check className="w-10 h-10 text-emerald-400" />
           </div>
-          <h2 className="text-2xl font-bold text-white mb-2">Salão Criado com Sucesso!</h2>
+          <h2 className="text-2xl font-bold text-white mb-2">Provisionamento Iniciado!</h2>
           <p className="text-gray-400 mb-4">
-            {formData.salonName} foi adicionado ao sistema.
+            {formData.salonName} foi encaminhado para pagamento e criação automática de acesso.
           </p>
           <p className="text-gray-500 text-sm">Redirecionando...</p>
         </motion.div>
@@ -193,7 +125,7 @@ export default function NovoUsuarioPage() {
           </button>
           <div>
             <h1 className="text-2xl font-bold text-white">Novo Salão</h1>
-            <p className="text-gray-400 text-sm">Cadastre um novo salão no sistema</p>
+            <p className="text-gray-400 text-sm">Cadastre um novo salão pelo pipeline canônico do servidor</p>
           </div>
         </div>
       </div>
@@ -459,7 +391,7 @@ export default function NovoUsuarioPage() {
                         <button
                           key={plan.id}
                           type="button"
-                          onClick={() => setFormData({ ...formData, plan: plan.id as any })}
+                          onClick={() => setFormData({ ...formData, plan: plan.id as 'monthly' | 'annual' })}
                           className={`w-full p-4 rounded-xl border text-left transition-all ${
                             formData.plan === plan.id
                               ? 'border-emerald-500 bg-emerald-500/10'
@@ -502,16 +434,16 @@ export default function NovoUsuarioPage() {
               </>
             )}
 
-            {/* Step 5 - Credenciais */}
+            {/* Step 5 - Provisionamento Seguro */}
             {step === 5 && (
               <>
                 <div className="flex items-center gap-3 mb-6">
-                  <div className="w-10 h-10 bg-red-500/20 rounded-xl flex items-center justify-center">
-                    <Key className="w-5 h-5 text-red-400" />
+                  <div className="w-10 h-10 bg-emerald-500/20 rounded-xl flex items-center justify-center">
+                    <Key className="w-5 h-5 text-emerald-400" />
                   </div>
                   <div>
-                    <h2 className="text-lg font-bold text-white">Credenciais de Acesso</h2>
-                    <p className="text-gray-400 text-sm">Defina a senha inicial do usuário</p>
+                    <h2 className="text-lg font-bold text-white">Confirmação e Provisionamento</h2>
+                    <p className="text-gray-400 text-sm">Link de pagamento e senha temporária gerados no servidor</p>
                   </div>
                 </div>
 
@@ -519,65 +451,18 @@ export default function NovoUsuarioPage() {
                   <div className="p-4 bg-blue-500/10 border border-blue-500/20 rounded-xl">
                     <div className="flex items-center gap-2 text-blue-400 mb-1">
                       <Mail className="w-4 h-4" />
-                      <span className="font-medium">Email de acesso</span>
+                      <span className="font-medium">E-mail do proprietário</span>
                     </div>
                     <p className="text-white">{formData.email || 'Não definido'}</p>
                   </div>
 
-                  <div>
-                    <label className="block text-sm text-gray-400 mb-2">Senha *</label>
-                    <div className="relative">
-                      <input
-                        type={showPassword ? 'text' : 'password'}
-                        required
-                        minLength={6}
-                        value={formData.password}
-                        onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-                        placeholder="Mínimo 6 caracteres"
-                        className="w-full px-4 py-3 pr-12 bg-[#0f1419] border border-white/10 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword(!showPassword)}
-                        className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300"
-                      >
-                        {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-sm text-gray-400 mb-2">Confirmar Senha *</label>
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      required
-                      value={formData.confirmPassword}
-                      onChange={(e) => setFormData({ ...formData, confirmPassword: e.target.value })}
-                      placeholder="Repita a senha"
-                      className="w-full px-4 py-3 bg-[#0f1419] border border-white/10 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                    />
-                  </div>
-
-                  <div className="pt-4 space-y-3">
-                    <label className="flex items-center gap-3 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={formData.sendWelcomeEmail}
-                        onChange={(e) => setFormData({ ...formData, sendWelcomeEmail: e.target.checked })}
-                        className="w-4 h-4 rounded border-white/20 bg-[#0f1419] text-emerald-500 focus:ring-emerald-500"
-                      />
-                      <span className="text-sm text-gray-300">Enviar email de boas-vindas com credenciais</span>
-                    </label>
-
-                    <label className="flex items-center gap-3 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={formData.activateImmediately}
-                        onChange={(e) => setFormData({ ...formData, activateImmediately: e.target.checked })}
-                        className="w-4 h-4 rounded border-white/20 bg-[#0f1419] text-emerald-500 focus:ring-emerald-500"
-                      />
-                      <span className="text-sm text-gray-300">Ativar conta imediatamente</span>
-                    </label>
+                  <div className="p-4 bg-emerald-500/10 border border-emerald-500/20 rounded-xl text-sm text-gray-300 space-y-1">
+                    <p><strong className="text-white">Salão:</strong> {formData.salonName}</p>
+                    <p><strong className="text-white">Cidade/UF:</strong> {formData.city} - {formData.state}</p>
+                    <p><strong className="text-white">Plano:</strong> {formData.plan === 'annual' ? 'Anual (R$ 478,80/ano)' : 'Mensal (R$ 49,90/mês)'}</p>
+                    <p className="text-xs text-gray-400 pt-2">
+                      Ao confirmar, o fluxo canônico enviará o link de checkout ao cliente e provisionará o tenant com senha criptografada automática após confirmação do pagamento.
+                    </p>
                   </div>
                 </div>
               </>
@@ -612,13 +497,13 @@ export default function NovoUsuarioPage() {
                 <button
                   type="button"
                   onClick={handleSubmit}
-                  disabled={isLoading || !formData.password || !formData.confirmPassword}
+                  disabled={isLoading}
                   className="px-8 py-3 bg-gradient-to-r from-emerald-500 to-teal-600 text-white font-medium rounded-xl hover:shadow-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
                 >
                   {isLoading ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
-                      Criando...
+                      Provisionando...
                     </>
                   ) : (
                     <>

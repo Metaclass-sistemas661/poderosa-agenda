@@ -1,10 +1,13 @@
-import crypto from 'crypto'
-import { createClient } from '@/lib/supabase/server'
+import crypto from 'node:crypto'
+import type { Json } from '@/lib/database.types'
+import { createAdminClient } from '@/lib/supabase/admin'
+import { getCredentialsEncryptionKey } from '@/lib/security/crypto'
+import { validateWebhookDestinationWithDns } from '@/lib/security/url'
 import { log } from '@/lib/observability/logger'
 
 export interface WebhookPayload {
   event: string
-  data: any
+  data: Json
   timestamp: string
 }
 
@@ -12,8 +15,8 @@ export class WebhookDispatcher {
   /**
    * Dispara um webhook para todas as URLs ativas do salão que escutam este evento
    */
-  static async dispatch(salonId: string, eventName: string, data: any) {
-    const supabase = createClient()
+  static async dispatch(salonId: string, eventName: string, data: Json) {
+    const supabase = createAdminClient()
 
     // 1. Buscar webhooks configurados para o salão e para o evento
     const { data: webhooks, error } = await supabase
@@ -33,41 +36,52 @@ export class WebhookDispatcher {
     const payload: WebhookPayload = {
       event: eventName,
       data,
-      timestamp: new Date().toISOString()
+      timestamp: new Date().toISOString(),
     }
 
     const payloadString = JSON.stringify(payload)
+    const encryptionKey = getCredentialsEncryptionKey()
 
-    // 2. Disparar para cada webhook (Em produção, o ideal é jogar para uma fila/worker)
     const promises = webhooks.map(async (webhook) => {
       let status = 'failed'
-      let httpStatus = null
-      let errorMessage = null
+      let httpStatus: number | null = null
+      let errorMessage: string | null = null
 
       try {
-        // Descriptografar o secret (assumindo que a chave esteja no .env e a função decrypt_secret esteja no banco)
-        const encryptionKey = process.env.ENCRYPTION_KEY!
-        const { data: decryptedSecret, error: decryptError } = await supabase
-          .rpc('decrypt_secret', { p_encrypted: webhook.encrypted_secret, p_key: encryptionKey })
+        // 2. Proteção SSRF + bloqueio de DNS rebinding para IPs internos/cloud metadata
+        const destinationCheck = await validateWebhookDestinationWithDns(webhook.url)
+        if (!destinationCheck.valid) {
+          log.securityEvent('Blocked outbound webhook SSRF target', 'high', {
+            salonId,
+            webhookId: webhook.id,
+            reason: destinationCheck.reason,
+          })
+          throw new Error(destinationCheck.reason)
+        }
 
-        if (decryptError) throw new Error('Failed to decrypt webhook secret')
+        const { data: decryptedSecret, error: decryptError } = await supabase.rpc('decrypt_secret', {
+          p_encrypted: webhook.encrypted_secret,
+          p_key: encryptionKey,
+        })
 
-        // Gerar assinatura HMAC (Poderosa-Signature)
+        if (decryptError || typeof decryptedSecret !== 'string' || !decryptedSecret) {
+          throw new Error('Failed to decrypt webhook secret')
+        }
+
         const signature = crypto
           .createHmac('sha256', decryptedSecret)
           .update(payloadString)
           .digest('hex')
 
-        // Disparar
-        const response = await fetch(webhook.url, {
+        const response = await fetch(destinationCheck.url.toString(), {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'Poderosa-Signature': `sha256=${signature}`
+            'Poderosa-Signature': `sha256=${signature}`,
           },
           body: payloadString,
-          // timeout de 5 segundos
-          signal: AbortSignal.timeout(5000)
+          redirect: 'manual',
+          signal: AbortSignal.timeout(5000),
         })
 
         httpStatus = response.status
@@ -75,26 +89,26 @@ export class WebhookDispatcher {
         if (response.ok) {
           status = 'success'
         } else {
-          errorMessage = await response.text()
+          errorMessage = (await response.text()).slice(0, 500)
           throw new Error(`Webhook responded with status ${response.status}`)
         }
-      } catch (err: any) {
-        log.error('Webhook delivery failed', err, { webhookId: webhook.id, url: webhook.url })
-        errorMessage = err.message
+      } catch (err) {
+        errorMessage = err instanceof Error ? err.message : String(err)
+        log.error('Webhook delivery failed', err instanceof Error ? err : undefined, {
+          webhookId: webhook.id,
+          salonId,
+        })
       } finally {
-        // 3. Registrar o log de entrega (mesmo em falha para retentativa futura)
-        await supabase
-          .from('webhook_delivery_logs')
-          .insert({
-            webhook_id: webhook.id,
-            salon_id: salonId,
-            event_type: eventName,
-            payload: payload,
-            status,
-            http_status: httpStatus,
-            error_message: errorMessage,
-            next_retry_at: status === 'failed' ? new Date(Date.now() + 5 * 60000).toISOString() : null // tentar novamente em 5 min
-          })
+        await supabase.from('webhook_delivery_logs').insert({
+          webhook_id: webhook.id,
+          salon_id: salonId,
+          event_type: eventName,
+          payload: payload as unknown as Json,
+          status,
+          http_status: httpStatus,
+          error_message: errorMessage,
+          next_retry_at: status === 'failed' ? new Date(Date.now() + 5 * 60000).toISOString() : null,
+        })
       }
     })
 

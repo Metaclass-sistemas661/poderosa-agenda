@@ -23,7 +23,8 @@ export class GoogleCalendarClient {
   constructor() {
     this.clientId = process.env.GOOGLE_CLIENT_ID || ''
     this.clientSecret = process.env.GOOGLE_CLIENT_SECRET || ''
-    this.redirectUri = `${process.env.NEXT_PUBLIC_APP_URL}/api/integrations/google/callback`
+    const baseUrl = (process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL || '').replace(/\/+$/, '')
+    this.redirectUri = `${baseUrl}/api/integrations/google/callback`
   }
 
   setAccessToken(token: string) {
@@ -34,6 +35,13 @@ export class GoogleCalendarClient {
    * Gera a URL para o usuário autenticar com o Google
    */
   getAuthUrl(state: string) {
+    if (!this.clientId) {
+      throw new Error('GOOGLE_CLIENT_ID não configurado no servidor')
+    }
+    if (!this.redirectUri || !this.redirectUri.startsWith('http')) {
+      throw new Error('NEXT_PUBLIC_SITE_URL não configurado no servidor')
+    }
+
     const scopes = ['https://www.googleapis.com/auth/calendar.events']
     const url = new URL('https://accounts.google.com/o/oauth2/v2/auth')
     
@@ -43,7 +51,7 @@ export class GoogleCalendarClient {
     url.searchParams.append('scope', scopes.join(' '))
     url.searchParams.append('access_type', 'offline')
     url.searchParams.append('prompt', 'consent')
-    url.searchParams.append('state', state) // Usado para passar o salon_id
+    url.searchParams.append('state', state)
 
     return url.toString()
   }
@@ -52,6 +60,10 @@ export class GoogleCalendarClient {
    * Troca o código de autorização pelos tokens (Access e Refresh)
    */
   async exchangeCodeForTokens(code: string) {
+    if (!this.clientId || !this.clientSecret) {
+      throw new Error('Credenciais OAuth do Google não configuradas')
+    }
+
     const url = 'https://oauth2.googleapis.com/token'
     const body = new URLSearchParams({
       code,
@@ -67,7 +79,8 @@ export class GoogleCalendarClient {
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded'
         },
-        body
+        body,
+        signal: AbortSignal.timeout(10000),
       })
 
       const data = await response.json()
@@ -102,7 +115,8 @@ export class GoogleCalendarClient {
           'Authorization': `Bearer ${this.accessToken}`,
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify(event)
+        body: JSON.stringify(event),
+        signal: AbortSignal.timeout(10000),
       })
 
       const data = await response.json()
@@ -125,7 +139,7 @@ export class GoogleCalendarClient {
   async updateEvent(eventId: string, event: GoogleCalendarEvent) {
     if (!this.accessToken) throw new Error('Access token is missing')
 
-    const url = `https://www.googleapis.com/calendar/v3/calendars/primary/events/${eventId}`
+    const url = `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(eventId)}`
 
     try {
       const response = await fetch(url, {
@@ -134,7 +148,8 @@ export class GoogleCalendarClient {
           'Authorization': `Bearer ${this.accessToken}`,
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify(event)
+        body: JSON.stringify(event),
+        signal: AbortSignal.timeout(10000),
       })
 
       const data = await response.json()
@@ -156,14 +171,15 @@ export class GoogleCalendarClient {
   async deleteEvent(eventId: string) {
     if (!this.accessToken) throw new Error('Access token is missing')
 
-    const url = `https://www.googleapis.com/calendar/v3/calendars/primary/events/${eventId}`
+    const url = `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(eventId)}`
 
     try {
       const response = await fetch(url, {
         method: 'DELETE',
         headers: {
           'Authorization': `Bearer ${this.accessToken}`
-        }
+        },
+        signal: AbortSignal.timeout(10000),
       })
 
       if (!response.ok) {

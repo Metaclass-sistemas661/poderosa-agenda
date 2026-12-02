@@ -29,8 +29,8 @@ export default function RedefinirSenhaPage() {
   // Check for valid session on mount (Supabase auto-detects tokens from URL)
   useEffect(() => {
     const checkSession = async () => {
-      const { data: { session } } = await supabase.auth.getSession()
-      setIsValidSession(!!session)
+      const { data: { user } } = await supabase.auth.getUser()
+      setIsValidSession(!!user)
     }
     checkSession()
 

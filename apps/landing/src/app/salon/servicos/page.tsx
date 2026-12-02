@@ -11,6 +11,7 @@ import {
 import { supabase } from '@/lib/supabase'
 import { useSalonLayout } from '@/contexts/SalonLayoutContext'
 import { getSafeErrorMessage } from '@/lib/errors/toast'
+import { formatCurrency as sharedFormatCurrency, toLocalISODate } from '@/lib/formatters'
 import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer,
   BarChart, Bar, Cell, PieChart, Pie
@@ -88,7 +89,7 @@ export default function ServicosDashboardPage() {
     // Evita carregar todo o histórico do salão, que pode ter milhares de registros
     const ninetyDaysAgo = new Date()
     ninetyDaysAgo.setDate(ninetyDaysAgo.getDate() - 90)
-    const startDate = ninetyDaysAgo.toISOString().split('T')[0]
+    const startDate = toLocalISODate(ninetyDaysAgo)
 
     const [servRes, apptRes, profRes] = await Promise.all([
       (supabase as any).from('services').select('*').eq('salon_id', salonId).order('name'),
@@ -173,7 +174,7 @@ export default function ServicosDashboardPage() {
     setTimeout(() => setMessage(null), 3000)
   }
 
-  const formatCurrency = (value: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value)
+  const formatCurrency = sharedFormatCurrency
 
   // --- Analytical Calculations ---
   const activeServices = services.filter(s => s.is_active).length
@@ -194,7 +195,7 @@ export default function ServicosDashboardPage() {
   for (let i = daysToSubtract; i >= -1; i--) {
     const d = new Date(now)
     d.setDate(now.getDate() - i)
-    const dateStr = d.toISOString().split('T')[0]
+    const dateStr = toLocalISODate(d)
 
     // Revenue for this day
     const dayAppts = completedAppts.filter(a => a.scheduled_date === dateStr)

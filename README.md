@@ -1,75 +1,54 @@
-# 🏪 Poderosa Agenda - Sistema para Salões de Beleza
+# Poderosa Agenda — SaaS Multi-Tenant para Salões e Estética
 
-> SaaS completo para gestão de salões de beleza com agendamento online, controle financeiro e dashboard profissional.
+> Plataforma SaaS completa para gestão de salões de beleza, esmalterias, barbearias e clínicas de estética, com agendamento online, controle financeiro e comissões, webhooks, integrações e painel SuperAdmin.
 
-## 📁 Estrutura do Projeto
+## Estrutura do Projeto
 
-```
+```text
 ├── apps/
-│   ├── web/                    # Aplicação Next.js principal
-│   │   ├── src/
-│   │   │   ├── app/            # App Router (páginas)
-│   │   │   ├── components/     # Componentes React
-│   │   │   ├── hooks/          # Custom Hooks
-│   │   │   ├── lib/            # Utilitários e configurações
-│   │   │   ├── services/       # Serviços e API calls
-│   │   │   ├── styles/         # Estilos globais
-│   │   │   └── types/          # TypeScript types
-│   │   └── public/             # Assets estáticos
-│   │
-│   └── landing/                # Landing Page
+│   └── landing/                    # Aplicação Next.js 14 (Landing + Painel Salão + Painel SuperAdmin + API)
 │       ├── src/
-│       │   ├── components/     # Componentes da landing
-│       │   ├── sections/       # Seções da página
-│       │   └── assets/         # Imagens e ícones
-│       └── public/
-│
-├── packages/
-│   ├── database/               # Schema e migrações Supabase
-│   │   ├── migrations/         # Arquivos de migração
-│   │   ├── seeds/              # Dados iniciais
-│   │   └── schema/             # Definições de tabelas
-│   │
-│   ├── shared/                 # Código compartilhado
-│   │   ├── types/              # Types compartilhados
-│   │   ├── utils/              # Funções utilitárias
-│   │   └── constants/          # Constantes
-│   │
-│   └── ui/                     # Componentes UI reutilizáveis
-│       └── components/
-│
-├── docs/                       # Documentação
-│   ├── api/                    # Documentação da API
-│   ├── setup/                  # Guias de instalação
-│   └── features/               # Documentação de features
-│
-└── scripts/                    # Scripts de automação
+│       │   ├── app/                # App Router (Landing pública, /salon/*, /admin/*, /api/*, Server Actions)
+│       │   ├── components/         # Componentes de UI e layouts
+│       │   ├── contexts/           # ThemeContext, AppearanceContext, SalonLayoutContext
+│       │   ├── emails/             # Templates React Email (Resend)
+│       │   ├── hooks/              # Custom React Hooks (ViaCEP, tenant, toast)
+│       │   ├── lib/                # Segurança, criptografia, rate-limit, formatters, validações, Supabase clients
+│       │   └── sections/           # Seções da Landing Page
+│       ├── supabase/               # Schema modular, policies RLS e migrations ordenadas (01..29)
+│       ├── test/                   # Suíte automatizada de testes unitários e de segurança
+│       ├── public/                 # Mídia ativa (imagens/vídeos referenciados em src/)
+│       └── apphosting.yaml         # Configuração Firebase App Hosting & Secret Manager
+├── .github/workflows/validate.yml  # Pipeline CI (Lint, Typecheck, Testes, Audit, Build, Infra)
+└── docs/                           # Documentação técnica e relatórios de atualização
 ```
 
-## 🚀 Stack Tecnológica
+## Stack Tecnológica
 
-- **Frontend**: Next.js 14, React, TypeScript, Tailwind CSS
-- **Backend**: Next.js API Routes, Supabase
-- **Banco de Dados**: PostgreSQL (Supabase)
-- **Autenticação**: Supabase Auth
-- **Deploy**: Firebase App Hosting
-- **Gráficos**: Recharts
+- **Frontend / Fullstack**: Next.js 14 (App Router), React 18, TypeScript, Tailwind CSS
+- **Backend / API / Webhooks**: Next.js Route Handlers, Server Actions (`'use server'`), Zod
+- **Banco de Dados & Auth**: Supabase (PostgreSQL + RLS multi-tenant + PgCrypto)
+- **Pagamentos & E-mails**: Asaas (Checkout & Webhook verificado na fonte), Resend + Outbox atômico
+- **Deploy**: Firebase App Hosting (`us-east4`)
 
-## 📦 Instalação
+## Comandos Principais
+
+Execute dentro de `apps/landing`:
 
 ```bash
+cd apps/landing
+
 # Instalar dependências
 npm install
 
-# Rodar em desenvolvimento
+# Rodar em desenvolvimento (porta 3001)
 npm run dev
+
+# Qualidade, tipagem estrita e testes
+npm run lint
+npm run typecheck
+npm test
+
+# Build de produção
+npm run build
 ```
-
-## 🌐 Ambientes
-
-- **Desenvolvimento**: http://localhost:3000
-- **Produção**: (Gerenciado pelo Firebase App Hosting)
-
----
-
-Desenvolvido com ❤️

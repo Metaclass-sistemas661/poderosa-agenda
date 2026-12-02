@@ -48,6 +48,7 @@ export interface RateLimitResult {
 interface RateLimitEntry {
     count: number
     windowStart: number
+    lastRequestAt: number
     requests: number[]  // timestamps das requisições (sliding window)
 }
 
@@ -155,16 +156,19 @@ export const RATE_LIMIT_PRESETS = {
  * - Produção single-instance
  * - Edge functions (cada instância tem seu próprio store)
  */
+const MAX_STORE_ENTRIES = 10_000
+
 class InMemoryRateLimitStore {
     private store: Map<string, RateLimitEntry> = new Map()
     private cleanupInterval: NodeJS.Timeout | null = null
 
     constructor() {
-        // Cleanup automático a cada 5 minutos
+        // Cleanup automático a cada 5 minutos sem impedir encerramento do processo
         if (typeof setInterval !== 'undefined') {
             this.cleanupInterval = setInterval(() => {
                 this.cleanup()
             }, 5 * 60 * 1000)
+            this.cleanupInterval.unref?.()
         }
     }
 
@@ -176,23 +180,34 @@ class InMemoryRateLimitStore {
     }
 
     /**
-     * Define entrada no store
+     * Define entrada no store com proteção contra crescimento ilimitado (OOM)
      */
     set(key: string, entry: RateLimitEntry): void {
+        if (this.store.has(key)) {
+            this.store.delete(key)
+        } else if (this.store.size >= MAX_STORE_ENTRIES) {
+            this.cleanup()
+            // Se ainda acima do limite após expirar antigas, remove a entrada mais antiga (FIFO/LRU)
+            while (this.store.size >= MAX_STORE_ENTRIES) {
+                const oldestKey = this.store.keys().next().value
+                if (!oldestKey) break
+                this.store.delete(oldestKey)
+            }
+        }
         this.store.set(key, entry)
     }
 
     /**
-     * Remove entradas expiradas
+     * Remove entradas expiradas com base na última requisição observada
      */
     cleanup(): void {
         const now = Date.now()
-        const maxAge = 3600 * 1000 // 1 hora
+        const maxAge = 3600 * 1000 // 1 hora desde a última requisição
         const entries = Array.from(this.store.entries())
 
         for (let i = 0; i < entries.length; i++) {
             const [key, entry] = entries[i]
-            if (now - entry.windowStart > maxAge) {
+            if (now - entry.lastRequestAt > maxAge) {
                 this.store.delete(key)
             }
         }
@@ -251,6 +266,7 @@ export function checkRateLimit(
         entry = {
             count: 1,
             windowStart: now,
+            lastRequestAt: now,
             requests: [now]
         }
         rateLimitStore.set(key, entry)
@@ -267,9 +283,11 @@ export function checkRateLimit(
     const windowStart = now - windowMs
     entry.requests = entry.requests.filter(t => t > windowStart)
     entry.count = entry.requests.length
+    entry.lastRequestAt = now
 
     // Verificar limite
     if (entry.count >= config.limit) {
+        rateLimitStore.set(key, entry)
         // Calcular tempo de retry
         const oldestRequest = entry.requests[0]
         const retryAfter = Math.ceil((oldestRequest + windowMs - now) / 1000)
@@ -300,29 +318,34 @@ export function checkRateLimit(
 // MIDDLEWARE HELPERS
 // ============================================================================
 
+const SAFE_IP_PATTERN = /^[a-fA-F0-9.:%]{3,45}$/
+
+function normalizeCandidateIP(raw: string | null | undefined): string | null {
+    if (!raw) return null
+    const trimmed = raw.trim()
+    if (!SAFE_IP_PATTERN.test(trimmed)) return null
+    return trimmed
+}
+
 /**
- * Extrai IP do cliente da requisição Next.js
+ * Extrai IP do cliente da requisição Next.js com validação contra header spoofing
  */
 export function getClientIP(request: NextRequest): string {
-    // Ordem de preferência para IPs
+    const directIP = normalizeCandidateIP((request as { ip?: string }).ip)
+    if (directIP) return directIP
+
+    const cfConnectingIP = normalizeCandidateIP(request.headers.get('cf-connecting-ip'))
+    if (cfConnectingIP) return cfConnectingIP
+
     const forwardedFor = request.headers.get('x-forwarded-for')
     if (forwardedFor) {
-        // x-forwarded-for pode conter múltiplos IPs
-        return forwardedFor.split(',')[0].trim()
+        const firstForwarded = normalizeCandidateIP(forwardedFor.split(',')[0])
+        if (firstForwarded) return firstForwarded
     }
 
-    const realIP = request.headers.get('x-real-ip')
-    if (realIP) {
-        return realIP
-    }
+    const realIP = normalizeCandidateIP(request.headers.get('x-real-ip'))
+    if (realIP) return realIP
 
-    // Fallback para IP do Vercel/Cloudflare
-    const cfConnectingIP = request.headers.get('cf-connecting-ip')
-    if (cfConnectingIP) {
-        return cfConnectingIP
-    }
-
-    // IP padrão se não encontrar
     return '127.0.0.1'
 }
 
@@ -553,14 +576,20 @@ export async function rateLimit(
     }
 }
 
+export function cleanupRateLimitStore(): void {
+    rateLimitStore.cleanup()
+}
+
 export function resetRateLimit(
     config: RateLimitConfig,
     client: ClientIdentifier
 ): void {
     const key = generateKey(config, client)
+    const now = Date.now()
     rateLimitStore.set(key, {
         count: 0,
-        windowStart: Date.now(),
+        windowStart: now,
+        lastRequestAt: now,
         requests: []
     })
 }

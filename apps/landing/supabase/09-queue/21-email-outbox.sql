@@ -3,18 +3,20 @@
 
 -- 1. Create Enum for Email Status
 DO $$ BEGIN
-    CREATE TYPE email_status AS ENUM ('pending', 'sent', 'failed');
+    CREATE TYPE public.email_status AS ENUM ('pending', 'processing', 'sent', 'failed');
 EXCEPTION
     WHEN duplicate_object THEN null;
 END $$;
 
+ALTER TYPE public.email_status ADD VALUE IF NOT EXISTS 'processing';
+
 -- 2. Create the Outbox Table
 CREATE TABLE IF NOT EXISTS public.email_outbox (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     to_email TEXT NOT NULL,
     subject TEXT NOT NULL,
     html_body TEXT NOT NULL,
-    status email_status NOT NULL DEFAULT 'pending',
+    status public.email_status NOT NULL DEFAULT 'pending',
     attempts INTEGER NOT NULL DEFAULT 0,
     last_error TEXT,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
@@ -23,12 +25,15 @@ CREATE TABLE IF NOT EXISTS public.email_outbox (
 
 -- 3. Create updated_at function (if it doesn't exist)
 CREATE OR REPLACE FUNCTION public.handle_updated_at()
-RETURNS TRIGGER AS $$
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
 BEGIN
     NEW.updated_at = timezone('utc'::text, now());
     RETURN NEW;
 END;
-$$ language 'plpgsql';
+$$;
 
 -- 4. Trigger for updated_at
 DROP TRIGGER IF EXISTS handle_email_outbox_updated_at ON public.email_outbox;

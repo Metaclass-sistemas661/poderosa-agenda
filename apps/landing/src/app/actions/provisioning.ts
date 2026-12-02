@@ -1,71 +1,38 @@
 'use server'
 
+import { z } from 'zod'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { createClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { createPaymentGateway } from '@/lib/integrations/payments'
 import { render } from '@react-email/render'
-
-const DEFAULT_PLAN_PRICE = 49.90;
-const DEFAULT_PLAN_TITLE = "Assinatura Poderosa Agenda (Mensal)";
+import { requireServerSuperadmin } from '@/lib/auth/tenant'
+import { AuthorizationError } from '@/lib/auth/authorization'
+import { log } from '@/lib/observability/logger'
 import ApprovalPaymentEmail from '@/emails/ApprovalPaymentEmail'
 import { resend, EMAIL_FROM } from '@/lib/resend'
 
-// ============================================================================
-// Types
-// ============================================================================
+const DEFAULT_PLAN_PRICE = 49.90
+const ANNUAL_PLAN_PRICE = 478.80
+const DEFAULT_PLAN_TITLE = 'Assinatura Poderosa Agenda (Mensal)'
 
 interface ProvisionResult {
     success: boolean
     error?: string
 }
 
-interface SuperadminContext {
-    userId: string
-    email: string
-}
+const uuidSchema = z.string().uuid('ID da solicitação inválido')
 
-// ============================================================================
-// Internal: Server-side Superadmin Authorization
-// ============================================================================
-
-/**
- * Validates that the current user is a superadmin using the SERVER client.
- * 
- * IMPORTANT: This replaces requireSuperadmin() from authorization.ts which 
- * uses the browser client (createBrowserClient). Server Actions MUST use 
- * the server client (cookie-based SSR) for authentication.
- * 
- * The Security Owner's requireSuperadmin() is designed for client components.
- * This function serves the same purpose for Server Actions exclusively.
- */
-async function requireServerSuperadmin(): Promise<SuperadminContext> {
-    const supabase = createClient()
-
-    const { data: { user }, error: authError } = await supabase.auth.getUser()
-    if (authError || !user) {
-        throw new Error('UNAUTHENTICATED')
-    }
-
-    const { data: adminUser, error: adminError } = await supabase
-        .from('admin_users')
-        .select('id, user_id, role, email')
-        .eq('user_id', user.id)
-        .single()
-
-    if (adminError || !adminUser) {
-        throw new Error('NO_TENANT_ACCESS')
-    }
-
-    if (adminUser.role !== 'superadmin') {
-        throw new Error('FORBIDDEN: superadmin role required')
-    }
-
-    return {
-        userId: adminUser.user_id,
-        email: adminUser.email
-    }
-}
+const manualSalonSchema = z.object({
+    salon_name: z.string().trim().min(2, 'Nome do salão inválido').max(120),
+    owner_name: z.string().trim().min(2, 'Nome do responsável inválido').max(120),
+    email: z.string().trim().email('E-mail inválido').max(254).transform(v => v.toLowerCase()),
+    phone: z.string().trim().min(8, 'Telefone inválido').max(30),
+    city: z.string().trim().min(2, 'Cidade inválida').max(100),
+    state: z.string().trim().min(2, 'UF inválida').max(4).transform(v => v.toUpperCase()),
+    professionals: z.string().trim().min(1).max(30),
+    plan_type: z.enum(['monthly', 'annual']).optional().default('monthly'),
+})
 
 // ============================================================================
 // F01 (P0): Approve Request & Generate Payment Link
@@ -83,8 +50,13 @@ async function requireServerSuperadmin(): Promise<SuperadminContext> {
  */
 export async function approveAndProvisionSalon(requestId: string): Promise<ProvisionResult> {
     try {
+        const parsedId = uuidSchema.safeParse(requestId)
+        if (!parsedId.success) {
+            return { success: false, error: 'ID da solicitação inválido.' }
+        }
+
         // 1. Authorization: Only superadmins can approve
-        const actor = await requireServerSuperadmin()
+        await requireServerSuperadmin()
 
         const supabase = createClient()
         const supabaseAdmin = createAdminClient()
@@ -93,7 +65,7 @@ export async function approveAndProvisionSalon(requestId: string): Promise<Provi
         const { data: request, error: reqError } = await supabase
             .from('access_requests')
             .select('*')
-            .eq('id', requestId)
+            .eq('id', parsedId.data)
             .single()
 
         if (reqError || !request) {
@@ -110,41 +82,50 @@ export async function approveAndProvisionSalon(requestId: string): Promise<Provi
             asaasToken = '$' + asaasToken
         }
         const paymentGateway = createPaymentGateway('asaas', asaasToken)
-        
+
         let paymentLink = ''
-        
+
         const isAnnualPlan = request.plan_type === 'annual'
-        const finalPrice = isAnnualPlan ? 478.80 : DEFAULT_PLAN_PRICE
+        const finalPrice = isAnnualPlan ? ANNUAL_PLAN_PRICE : DEFAULT_PLAN_PRICE
         const finalTitle = isAnnualPlan ? 'Assinatura Poderosa Agenda (Anual)' : DEFAULT_PLAN_TITLE
-        
+
         if (paymentGateway.createCheckoutPreference) {
             paymentLink = await paymentGateway.createCheckoutPreference({
                 title: finalTitle,
                 amount: finalPrice,
-                referenceId: requestId,
+                referenceId: parsedId.data,
                 customerEmail: request.email,
                 customerName: request.owner_name,
-                isAnnual: false // Mensal, sem parcelamento (conforme regra de negócio)
+                isAnnual: isAnnualPlan
             })
         } else {
             throw new Error('Gateway Asaas não suporta links de checkout')
         }
 
         if (!paymentLink) {
-            console.error('[PROVISIONING] Failed to generate Asaas link');
+            log.error('[PROVISIONING] Failed to generate Asaas link', undefined, { requestId: parsedId.data })
             return { success: false, error: 'Falha ao gerar link de pagamento no Asaas.' }
         }
 
-        // 4. Update request status
-        // Using admin client because standard RLS might block this specific state transition
-        const { error: updateError } = await supabaseAdmin
+        // 4. Atomic status transition (prevents race condition between concurrent approvals)
+        const { data: lockedRow, error: updateError } = await supabaseAdmin
             .from('access_requests')
-            .update({ status: 'awaiting_payment' })
-            .eq('id', requestId)
+            .update({
+                status: 'awaiting_payment',
+                payment_amount: finalPrice,
+                updated_at: new Date().toISOString(),
+            })
+            .eq('id', parsedId.data)
+            .eq('status', 'pending')
+            .select('id')
+            .maybeSingle()
 
         if (updateError) {
-            console.error('[PROVISIONING] DB update failed:', updateError)
-            return { success: false, error: 'Falha ao atualizar o status no banco de dados. Verifique a constraint de status.' }
+            log.error('[PROVISIONING] DB update failed', updateError as unknown as Error, { requestId: parsedId.data })
+            return { success: false, error: 'Falha ao atualizar o status no banco de dados.' }
+        }
+        if (!lockedRow) {
+            return { success: false, error: 'Esta solicitação já foi processada por outra operação.' }
         }
 
         // 5. Send Highly Stylized React Email (Hybrid: Sync + Outbox Fallback)
@@ -216,16 +197,12 @@ export async function approveAndProvisionSalon(requestId: string): Promise<Provi
         revalidatePath('/admin/saloes')
         revalidatePath('/admin')
         return { success: true }
-    } catch (err: any) {
-        console.error('[PROVISIONING] Fatal error:', err)
-        const message = err instanceof Error ? err.message : 'Unknown error'
-        if (message === 'UNAUTHENTICATED' || message === 'NO_TENANT_ACCESS') {
-            return { success: false, error: 'Acesso não autorizado.' }
+    } catch (err: unknown) {
+        if (err instanceof AuthorizationError) {
+            return { success: false, error: err.message }
         }
-        if (message.includes('FORBIDDEN')) {
-            return { success: false, error: 'Permissão insuficiente. Apenas superadmins podem aprovar.' }
-        }
-        return { success: false, error: err.message || 'Erro interno no servidor' }
+        log.error('[PROVISIONING] Fatal error', err instanceof Error ? err : undefined, { requestId })
+        return { success: false, error: 'Erro interno no servidor ao aprovar solicitação.' }
     }
 }
 
@@ -241,14 +218,18 @@ export async function approveAndProvisionSalon(requestId: string): Promise<Provi
  */
 export async function rejectSalonRequest(requestId: string): Promise<ProvisionResult> {
     try {
+        const parsedId = uuidSchema.safeParse(requestId)
+        if (!parsedId.success) {
+            return { success: false, error: 'ID da solicitação inválido.' }
+        }
+
         const actor = await requireServerSuperadmin()
         const supabase = createClient()
 
-        // Verify current status (double-check before mutation)
         const { data: request, error: fetchError } = await supabase
             .from('access_requests')
             .select('status')
-            .eq('id', requestId)
+            .eq('id', parsedId.data)
             .single()
 
         if (fetchError || !request) {
@@ -259,42 +240,38 @@ export async function rejectSalonRequest(requestId: string): Promise<ProvisionRe
             return { success: false, error: 'Esta solicitação não está pendente.' }
         }
 
-        // Atomic update with status guard (prevents race conditions)
         const { error: updateError } = await supabase
             .from('access_requests')
             .update({ status: 'rejected', updated_at: new Date().toISOString() })
-            .eq('id', requestId)
+            .eq('id', parsedId.data)
             .eq('status', 'pending')
 
         if (updateError) {
-            console.error('[REJECTION] Update failed:', updateError)
+            log.error('[REJECTION] Update failed', updateError as unknown as Error, { requestId: parsedId.data })
             return { success: false, error: 'Erro ao atualizar o banco de dados.' }
         }
 
-        // Audit Log (best-effort, doesn't block the response)
         const { error: auditError } = await supabase.from('audit_logs').insert({
             operation: 'REQUEST_REJECTED',
             user_id: actor.userId,
             target_table: 'access_requests',
-            target_id: requestId,
+            target_id: parsedId.data,
             status: 'SUCCESS',
             created_at: new Date().toISOString()
         })
         if (auditError) {
-            console.error('[REJECTION] Audit log failed (non-blocking):', auditError)
+            log.warn('[REJECTION] Audit log failed (non-blocking)', { requestId: parsedId.data })
         }
 
         revalidatePath('/admin/solicitacoes')
         revalidatePath('/admin')
         return { success: true }
-
     } catch (error) {
-        const message = error instanceof Error ? error.message : 'Unknown error'
-        if (message === 'UNAUTHENTICATED' || message.includes('FORBIDDEN') || message === 'NO_TENANT_ACCESS') {
-            return { success: false, error: 'Acesso não autorizado.' }
+        if (error instanceof AuthorizationError) {
+            return { success: false, error: error.message }
         }
-        console.error('[PROVISIONING] Unexpected error rejecting request:', error)
-        return { success: false, error: `Erro Interno: ${message}` }
+        log.error('[PROVISIONING] Unexpected error rejecting request', error instanceof Error ? error : undefined, { requestId })
+        return { success: false, error: 'Erro interno ao rejeitar solicitação.' }
     }
 }
 
@@ -320,22 +297,28 @@ export async function createSalonManual(salonData: {
     city: string
     state: string
     professionals: string
+    plan_type?: 'monthly' | 'annual'
 }): Promise<ProvisionResult> {
     try {
         await requireServerSuperadmin()
-        const supabase = createClient()
 
-        // 1. Create access_request to maintain canonical lifecycle audit trail
+        const parsed = manualSalonSchema.safeParse(salonData)
+        if (!parsed.success) {
+            return { success: false, error: parsed.error.issues[0]?.message || 'Dados inválidos' }
+        }
+
+        const supabase = createClient()
         const { data: request, error: reqError } = await supabase
             .from('access_requests')
             .insert({
-                salon_name: salonData.salon_name,
-                owner_name: salonData.owner_name,
-                email: salonData.email,
-                phone: salonData.phone,
-                city: salonData.city,
-                state: salonData.state,
-                professionals: salonData.professionals,
+                salon_name: parsed.data.salon_name,
+                owner_name: parsed.data.owner_name,
+                email: parsed.data.email,
+                phone: parsed.data.phone,
+                city: parsed.data.city,
+                state: parsed.data.state,
+                professionals: parsed.data.professionals,
+                plan_type: parsed.data.plan_type,
                 message: '[MANUAL] Criado diretamente pelo Super Admin',
                 status: 'pending'
             })
@@ -343,19 +326,16 @@ export async function createSalonManual(salonData: {
             .single()
 
         if (reqError || !request) {
-            console.error('[MANUAL_CREATION] Failed to create access request:', reqError)
+            log.error('[MANUAL_CREATION] Failed to create access request', reqError as unknown as Error)
             return { success: false, error: 'Erro ao criar registro base para o salão.' }
         }
 
-        // 2. Delegate to canonical provisioning pipeline
         return await approveAndProvisionSalon(request.id)
-
     } catch (error) {
-        const message = error instanceof Error ? error.message : 'Unknown error'
-        if (message === 'UNAUTHENTICATED' || message.includes('FORBIDDEN') || message === 'NO_TENANT_ACCESS') {
-            return { success: false, error: 'Acesso não autorizado.' }
+        if (error instanceof AuthorizationError) {
+            return { success: false, error: error.message }
         }
-        console.error('[MANUAL_CREATION] Unexpected error:', error)
+        log.error('[MANUAL_CREATION] Unexpected error', error instanceof Error ? error : undefined)
         return { success: false, error: 'Ocorreu um erro interno.' }
     }
 }

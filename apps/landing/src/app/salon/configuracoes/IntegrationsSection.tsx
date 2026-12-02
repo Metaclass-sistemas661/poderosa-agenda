@@ -13,6 +13,8 @@ export function IntegrationsSection({ salonId }: { salonId: string }) {
   const [isLoading, setIsLoading] = useState(true)
   const [isSaving, setIsSaving] = useState(false)
   const [showWebhookModal, setShowWebhookModal] = useState(false)
+  const [createdWebhookSecret, setCreatedWebhookSecret] = useState<string | null>(null)
+  const [secretCopied, setSecretCopied] = useState(false)
   const [message, setMessage] = useState<{ type: 'success' | 'error', text: string } | null>(null)
   const [isGoogleLoading, setIsGoogleLoading] = useState(false)
   const [isGoogleConnected, setIsGoogleConnected] = useState(false)
@@ -48,17 +50,21 @@ export function IntegrationsSection({ salonId }: { salonId: string }) {
     try {
       const res = await saveWebhookOutbound(salonId, webhookForm.url, webhookForm.events)
       if (res.success) {
-        setMessage({ type: 'success', text: 'Webhook cadastrado! O Secret gerado é: ' + res.secret })
+        if (res.secret) {
+          setCreatedWebhookSecret(res.secret)
+          setSecretCopied(false)
+        }
+        setMessage({ type: 'success', text: 'Webhook cadastrado com sucesso!' })
         setShowWebhookModal(false)
         setWebhookForm({ name: '', url: '', events: [] })
       } else {
         setMessage({ type: 'error', text: 'Erro ao salvar webhook: ' + res.error })
       }
-    } catch (e: any) {
-      setMessage({ type: 'error', text: 'Erro inesperado: ' + e.message })
+    } catch (e: unknown) {
+      setMessage({ type: 'error', text: 'Erro inesperado: ' + (e instanceof Error ? e.message : 'erro') })
     } finally {
       setIsFormSaving(null)
-      setTimeout(() => setMessage(null), 8000)
+      setTimeout(() => setMessage(null), 5000)
     }
   }
 
@@ -324,23 +330,9 @@ export function IntegrationsSection({ salonId }: { salonId: string }) {
                             </div>
                             {!isGoogleConnected ? (
                               <button
-                                onClick={async () => {
+                                onClick={() => {
                                   setIsGoogleLoading(true)
-                                  try {
-                                    const { data, error } = await supabase.auth.linkIdentity({
-                                      provider: 'google',
-                                      options: {
-                                        scopes: 'https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/calendar.events',
-                                        redirectTo: `${window.location.origin}/salon/configuracoes?tab=integrations`
-                                      }
-                                    })
-                                    if (error) throw error
-                                    // Se o redirecionamento funcionar, o usuário será levado para a tela do Google.
-                                    // Caso contrário (ex: provider não configurado), cairá aqui.
-                                  } catch (error: any) {
-                                    setMessage({ type: 'error', text: 'Erro ao conectar com Google: ' + error.message })
-                                    setIsGoogleLoading(false)
-                                  }
+                                  window.location.assign(`/api/integrations/google/connect?salonId=${encodeURIComponent(salonId)}`)
                                 }}
                                 disabled={isGoogleLoading}
                                 className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-xl transition-all shadow-sm flex items-center gap-2 disabled:opacity-50"
@@ -589,6 +581,57 @@ export function IntegrationsSection({ salonId }: { salonId: string }) {
                 >
                   {isFormSaving === 'webhook' && <Loader2 className="w-4 h-4 animate-spin" />}
                   Salvar Webhook
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* One-time Webhook Signing Secret Modal */}
+      <AnimatePresence>
+        {createdWebhookSecret && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              className="bg-white dark:bg-[#1a2332] border border-slate-200 dark:border-white/10 rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4"
+            >
+              <h3 className="text-lg font-bold text-slate-900 dark:text-white">
+                Segredo HMAC do Webhook
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-gray-400">
+                Copie agora a chave usada para validar o cabeçalho <code>Poderosa-Signature</code>. Por segurança, ela não será exibida novamente.
+              </p>
+              <div className="p-3 bg-slate-100 dark:bg-black/50 rounded-xl font-mono text-xs break-all text-slate-900 dark:text-emerald-300 border border-slate-200 dark:border-white/10">
+                {createdWebhookSecret}
+              </div>
+              <div className="flex gap-3">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await navigator.clipboard.writeText(createdWebhookSecret)
+                    setSecretCopied(true)
+                  }}
+                  className="flex-1 px-4 py-2.5 bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-semibold rounded-xl text-sm"
+                >
+                  {secretCopied ? 'Copiado!' : 'Copiar Segredo'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreatedWebhookSecret(null)
+                    setSecretCopied(false)
+                  }}
+                  className="px-4 py-2.5 bg-rose-500 text-white font-semibold rounded-xl text-sm"
+                >
+                  Concluir
                 </button>
               </div>
             </motion.div>

@@ -8,10 +8,10 @@
 
 'use server'
 
-import { createClient } from '@/lib/supabase/client'
+import crypto from 'node:crypto'
+import { createClient } from '@/lib/supabase/server'
 import { getTrustedTenantContext, type TenantContext } from '@/lib/auth/tenant'
-import { AuthorizationError } from '@/lib/auth/authorization'
-import type { AdminUser } from '@/lib/database/types'
+import { AuthorizationError, type UserRole } from '@/lib/auth/authorization'
 import { mapSupabaseError } from '@/lib/errors/mapper'
 import type { DomainErrorCode } from '@/lib/errors/types'
 
@@ -62,7 +62,7 @@ export interface ActionContext {
  */
 export interface ActionOptions {
     /** Roles permitidas (vazio = qualquer role autenticado) */
-    allowedRoles?: AdminUser['role'][]
+    allowedRoles?: UserRole[]
     /** Requer superadmin */
     requireSuperadmin?: boolean
     /** Nome da operação para audit log */
@@ -79,9 +79,7 @@ export interface ActionOptions {
  * Gera ID único para rastreamento de requisição
  */
 function generateRequestId(): string {
-    const timestamp = Date.now().toString(36)
-    const random = Math.random().toString(36).substring(2, 8)
-    return `req_${timestamp}_${random}`
+    return `req_${crypto.randomUUID()}`
 }
 
 /**

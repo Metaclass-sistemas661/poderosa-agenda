@@ -174,8 +174,8 @@ export function EmailFooter({ showSocial = false, showUnsubscribe = false }: Ema
 
             {showUnsubscribe && (
                 <Text style={styles.unsubscribe}>
-                    <Link href="#" style={styles.unsubscribeLink}>
-                        Cancelar inscrição
+                    <Link href={`${SITE_URL}/contato`} style={styles.unsubscribeLink}>
+                        Gerenciar notificações
                     </Link>
                 </Text>
             )}

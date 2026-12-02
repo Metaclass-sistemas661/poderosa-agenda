@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { supabase } from '@/lib/supabase'
 import { useSalonLayout } from '@/contexts/SalonLayoutContext'
+import { toLocalISODate } from '@/lib/formatters'
 import { ArrowUpRight, ArrowDownRight, Calendar, Bell, Sparkles, Loader2, RefreshCw, Receipt, ChevronDown } from 'lucide-react'
 import {
   AreaChart,
@@ -134,7 +135,7 @@ export default function SalonDashboard() {
       const chartStartDate = `${chartStartDateObj.getFullYear()}-${String(chartStartDateObj.getMonth() + 1).padStart(2, '0')}-${String(chartStartDateObj.getDate()).padStart(2, '0')}`
 
       const fetchStart = chartStartDate < startOfMonth ? chartStartDate : startOfMonth
-      const thirtyDaysAgo = new Date(now.getTime() - 30 * 86400000).toISOString().split('T')[0]
+      const thirtyDaysAgo = toLocalISODate(new Date(now.getTime() - 30 * 86400000))
       const todayMonth = String(now.getMonth() + 1).padStart(2, '0')
       const todayDay = String(now.getDate()).padStart(2, '0')
 

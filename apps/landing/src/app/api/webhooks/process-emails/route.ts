@@ -1,100 +1,146 @@
-import { NextResponse } from 'next/server';
-import { createAdminClient } from '@/lib/supabase/admin';
-import { resend, EMAIL_FROM } from '@/lib/resend';
+import { NextResponse } from 'next/server'
+import { createAdminClient } from '@/lib/supabase/admin'
+import { resend, EMAIL_FROM } from '@/lib/resend'
+import { safeEqual } from '@/lib/security/crypto'
+import { log } from '@/lib/observability/logger'
 
-// Configure this in your .env or platform secrets
-// To trigger this cron securely, append ?key=YOUR_CRON_SECRET
-const CRON_SECRET = process.env.CRON_SECRET || 'dev_cron_secret';
+export const runtime = 'nodejs'
+export const dynamic = 'force-dynamic'
 
-export async function GET(request: Request) {
-    const { searchParams } = new URL(request.url);
-    const key = searchParams.get('key');
-
-    // 1. Authorization
-    // Allow either the correct secret key OR the Vercel Cron header
-    if (key !== CRON_SECRET && request.headers.get('Authorization') !== `Bearer ${process.env.CRON_SECRET}`) {
-        return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-
-    try {
-        const supabaseAdmin = createAdminClient();
-
-        // 2. Fetch pending emails
-        // Limit to 20 per execution to avoid Vercel Function timeout (usually 10s-60s)
-        const { data: emails, error: fetchError } = await supabaseAdmin
-            .from('email_outbox')
-            .select('*')
-            .eq('status', 'pending')
-            .order('created_at', { ascending: true })
-            .limit(20);
-
-        if (fetchError) {
-            throw fetchError;
-        }
-
-        if (!emails || emails.length === 0) {
-            return NextResponse.json({ message: 'No pending emails' });
-        }
-
-        let sentCount = 0;
-        let failedCount = 0;
-
-        // 3. Process each email
-        for (const email of emails) {
-            try {
-                // Send via Resend
-                await resend.emails.send({
-                    from: EMAIL_FROM,
-                    to: email.to_email,
-                    subject: email.subject,
-                    html: email.html_body
-                });
-
-                // Mark as sent
-                await supabaseAdmin
-                    .from('email_outbox')
-                    .update({ 
-                        status: 'sent', 
-                        attempts: email.attempts + 1 
-                    })
-                    .eq('id', email.id);
-                
-                sentCount++;
-            } catch (error: any) {
-                console.error(`[CRON] Failed to send email ID ${email.id}:`, error);
-                
-                // Mark as failed or retry later?
-                // For a robust enterprise pattern, we retry up to 3 times before permanent failure
-                const newAttempts = email.attempts + 1;
-                const newStatus = newAttempts >= 3 ? 'failed' : 'pending';
-
-                await supabaseAdmin
-                    .from('email_outbox')
-                    .update({ 
-                        status: newStatus, 
-                        attempts: newAttempts,
-                        last_error: error.message || 'Unknown error'
-                    })
-                    .eq('id', email.id);
-
-                failedCount++;
-            }
-        }
-
-        return NextResponse.json({ 
-            message: 'Queue processed',
-            processed: emails.length,
-            sent: sentCount,
-            failed: failedCount
-        });
-
-    } catch (err: any) {
-        console.error('[WEBHOOK] Fatal error processing queue:', err);
-        return NextResponse.json({ error: 'Internal Server Error', details: err.message }, { status: 500 });
-    }
+function extractCronToken(request: Request): string {
+  const authHeader = request.headers.get('authorization') || ''
+  if (authHeader.startsWith('Bearer ')) {
+    return authHeader.slice('Bearer '.length).trim()
+  }
+  return (request.headers.get('x-cron-secret') || '').trim()
 }
 
-// Support POST requests from Supabase Webhooks
+export async function GET(request: Request) {
+  const expectedSecret = process.env.CRON_SECRET || ''
+  if (!expectedSecret) {
+    log.error('[CRON] CRON_SECRET not configured on server', undefined, {})
+    return NextResponse.json({ error: 'Server misconfigured' }, { status: 500 })
+  }
+
+  // Autenticação exclusivamente por header (evita vazamento de ?key= em logs de URL)
+  const receivedSecret = extractCronToken(request)
+  if (!receivedSecret || !safeEqual(receivedSecret, expectedSecret)) {
+    log.securityEvent('Unauthorized access attempt to process-emails webhook', 'medium')
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  }
+
+  try {
+    const supabaseAdmin = createAdminClient()
+
+    // 1. Reivindicação atômica via FOR UPDATE SKIP LOCKED (com fallback seguro caso RPC ainda não exista)
+    let emails: Array<{
+      id: string
+      to_email: string
+      subject: string
+      html_body: string
+      attempts: number
+    }> = []
+    let claimedAtomically = false
+
+    const { data: claimed, error: claimError } = await supabaseAdmin.rpc('claim_pending_emails', {
+      p_limit: 20,
+    })
+
+    if (!claimError && Array.isArray(claimed)) {
+      emails = claimed
+      claimedAtomically = true
+    } else if (claimError && claimError.code !== '42883' && claimError.code !== 'PGRST202') {
+      throw claimError
+    } else {
+      const { data: fallbackEmails, error: fetchError } = await supabaseAdmin
+        .from('email_outbox')
+        .select('id, to_email, subject, html_body, attempts')
+        .eq('status', 'pending')
+        .order('created_at', { ascending: true })
+        .limit(20)
+
+      if (fetchError) {
+        throw fetchError
+      }
+      emails = fallbackEmails || []
+    }
+
+    if (emails.length === 0) {
+      return NextResponse.json({ message: 'No pending emails', processed: 0, sent: 0, failed: 0 })
+    }
+
+    let sentCount = 0
+    let failedCount = 0
+
+    // 2. Processar cada e-mail verificando explicitamente o retorno de erro do Resend SDK
+    for (const email of emails) {
+      try {
+        const { error: sendError } = await resend.emails.send({
+          from: EMAIL_FROM,
+          to: email.to_email,
+          subject: email.subject,
+          html: email.html_body,
+        })
+
+        if (sendError) {
+          throw new Error(sendError.message || 'Resend delivery error')
+        }
+
+        let updateQuery = supabaseAdmin
+          .from('email_outbox')
+          .update({
+            status: 'sent',
+            attempts: email.attempts + 1,
+            last_error: null,
+          })
+          .eq('id', email.id)
+
+        if (claimedAtomically) {
+          updateQuery = updateQuery.eq('status', 'processing')
+        } else {
+          updateQuery = updateQuery.eq('status', 'pending').eq('attempts', email.attempts)
+        }
+
+        const { error: updateErr } = await updateQuery
+        if (updateErr) {
+          log.error('[CRON] Failed to mark email as sent', updateErr as unknown as Error, { emailId: email.id })
+        }
+
+        sentCount++
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Unknown error'
+        log.error('[CRON] Failed to send email from outbox', err instanceof Error ? err : undefined, {
+          emailId: email.id,
+        })
+
+        const newAttempts = email.attempts + 1
+        const newStatus = newAttempts >= 3 ? 'failed' : 'pending'
+
+        await supabaseAdmin
+          .from('email_outbox')
+          .update({
+            status: newStatus,
+            attempts: newAttempts,
+            last_error: message.slice(0, 500),
+          })
+          .eq('id', email.id)
+
+        failedCount++
+      }
+    }
+
+    return NextResponse.json({
+      message: 'Queue processed',
+      processed: emails.length,
+      sent: sentCount,
+      failed: failedCount,
+    })
+  } catch (err) {
+    log.error('[WEBHOOK] Fatal error processing email queue', err instanceof Error ? err : undefined)
+    return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 })
+  }
+}
+
 export async function POST(request: Request) {
-    return GET(request);
+  return GET(request)
 }

@@ -81,14 +81,14 @@ export function useTenant() {
         try {
             setState(prev => ({ ...prev, isLoading: true, error: null }))
 
-            // Obtém sessão autenticada
-            const { data: { session }, error: sessionError } = await supabase.auth.getSession()
+            // Obtém usuário autenticado e validado no servidor
+            const { data: { user }, error: sessionError } = await supabase.auth.getUser()
 
             if (sessionError) {
                 throw new Error(`Session error: ${sessionError.message}`)
             }
 
-            if (!session) {
+            if (!user) {
                 throw new Error('No active session')
             }
 
@@ -109,7 +109,7 @@ export function useTenant() {
                         status
                     )
                 `)
-                .eq('user_id', session.user.id)
+                .eq('user_id', user.id)
                 .single()
 
             if (adminError) {

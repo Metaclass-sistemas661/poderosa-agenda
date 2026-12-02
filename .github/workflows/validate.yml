@@ -53,6 +53,9 @@ jobs:
       - name: Strict Typecheck (tsc --noEmit)
         run: npm run typecheck
 
+      - name: Automated Security & Unit Tests
+        run: npm test
+
   # ─────────────────────────────────────────────────────────────────────
   # Build Verification: Ensures production build succeeds
   # ─────────────────────────────────────────────────────────────────────
@@ -131,7 +134,22 @@ jobs:
           cache-dependency-path: apps/landing/package-lock.json
 
       - name: Audit Dependencies (Critical/High)
-        run: npm audit --audit-level=critical --omit=dev || true
+        run: |
+          npm audit --omit=dev --json > audit-report.json || true
+          node -e "
+            const fs = require('node:fs');
+            const report = JSON.parse(fs.readFileSync('audit-report.json', 'utf8'));
+            const vulns = report.vulnerabilities || {};
+            const trackedMajorPin = new Set(['next', 'postcss']);
+            const blockingCritical = Object.entries(vulns)
+              .filter(([pkg, info]) => info.severity === 'critical' && !trackedMajorPin.has(pkg));
+            console.log('Non-major-pin critical advisories:', blockingCritical.map(([p]) => p));
+            if (blockingCritical.length > 0) {
+              console.error('Blocking critical vulnerabilities detected:', blockingCritical);
+              process.exit(1);
+            }
+          "
+          rm -f audit-report.json
 
       - name: Check for Known Vulnerabilities
         run: |

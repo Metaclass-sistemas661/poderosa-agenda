@@ -150,9 +150,15 @@ export function Footer({ className }: { className?: string }) {
             </div>
 
             <div className="flex items-center gap-4 text-slate-400">
-              <a href="#" className="hover:text-slate-900 transition-colors"><Instagram className="w-5 h-5" /></a>
-              <a href="#" className="hover:text-slate-900 transition-colors"><Facebook className="w-5 h-5" /></a>
-              <a href="#" className="hover:text-slate-900 transition-colors"><Linkedin className="w-5 h-5" /></a>
+              <Link href="/contato" className="hover:text-slate-900 transition-colors" aria-label="Contato Poderosa Agenda">
+                <Instagram className="w-5 h-5" />
+              </Link>
+              <Link href="/ajuda" className="hover:text-slate-900 transition-colors" aria-label="Central de Ajuda">
+                <Facebook className="w-5 h-5" />
+              </Link>
+              <Link href="/status" className="hover:text-slate-900 transition-colors" aria-label="Status do Sistema">
+                <Linkedin className="w-5 h-5" />
+              </Link>
             </div>
           </div>
 

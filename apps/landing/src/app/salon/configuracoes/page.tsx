@@ -44,6 +44,7 @@ import { cn } from '@/lib/utils'
 import { useTheme } from '@/contexts/ThemeContext'
 import { useAppearance } from '@/contexts/AppearanceContext'
 import { IntegrationsSection } from './IntegrationsSection'
+import { createSalonStaffUser, deleteSalonStaffUser } from '@/app/actions/users'
 
 interface Salon {
   id: string
@@ -72,7 +73,7 @@ interface AdminUser {
   salon_id: string
   name: string
   email: string
-  role: 'admin' | 'manager' | 'employee'
+  role: 'admin' | 'manager' | 'viewer' | 'employee'
   created_at: string
 }
 
@@ -89,7 +90,7 @@ const weekDays = [
 const roles = [
   { value: 'admin', label: 'Administrador', description: 'Acesso total ao sistema' },
   { value: 'manager', label: 'Gerente', description: 'Gerencia agenda e equipe' },
-  { value: 'employee', label: 'Funcionário', description: 'Acesso básico' }
+  { value: 'viewer', label: 'Colaborador', description: 'Acesso básico' }
 ]
 
 const menuItems = [
@@ -134,7 +135,7 @@ export default function ConfiguracoesPage() {
   const [userForm, setUserForm] = useState({
     name: '',
     email: '',
-    role: 'employee' as AdminUser['role']
+    role: 'viewer' as AdminUser['role']
   })
 
   // Notifications State
@@ -355,41 +356,41 @@ export default function ConfiguracoesPage() {
 
     setIsSaving(true)
     try {
-      const { data, error } = await (supabase as any)
-        .from('admin_users')
-        .insert({
-          salon_id: salonId,
-          user_id: `temp_${Date.now()}`,
-          name: userForm.name,
-          email: userForm.email,
-          role: userForm.role
-        })
-        .select()
-        .single()
+      const res = await createSalonStaffUser({
+        salon_id: salonId,
+        name: userForm.name,
+        email: userForm.email,
+        role: userForm.role,
+      })
 
-      if (error) throw error
-
-      if (data) {
-        setAdminUsers(prev => [data, ...prev])
-        showMessage('success', 'Usuário adicionado!')
+      if (!res.success || !res.data) {
+        showMessage('error', res.error || 'Erro ao criar usuário')
+      } else {
+        setAdminUsers(prev => [res.data as AdminUser, ...prev])
+        showMessage(
+          'success',
+          res.emailSent
+            ? 'Usuário criado e credenciais enviadas por e-mail!'
+            : 'Usuário criado no sistema!'
+        )
         setShowUserModal(false)
-        setUserForm({ name: '', email: '', role: 'employee' })
+        setUserForm({ name: '', email: '', role: 'viewer' })
       }
-    } catch (err: any) {
-      showMessage('error', err.message || 'Erro ao criar usuário')
+    } catch (err: unknown) {
+      showMessage('error', err instanceof Error ? err.message : 'Erro ao criar usuário')
     }
     setIsSaving(false)
   }
 
-  const handleDeleteUser = async (userId: string) => {
-    if (!confirm('Remover este usuário?')) return
+  const handleDeleteUser = async (adminUserId: string) => {
+    if (!salonId || !confirm('Remover este usuário?')) return
 
-    const { error } = await (supabase as any).from('admin_users').delete().eq('id', userId)
-    if (!error) {
-      setAdminUsers(prev => prev.filter(u => u.id !== userId))
+    const res = await deleteSalonStaffUser(adminUserId, salonId)
+    if (res.success) {
+      setAdminUsers(prev => prev.filter(u => u.id !== adminUserId))
       showMessage('success', 'Usuário removido')
     } else {
-      showMessage('error', 'Erro ao remover')
+      showMessage('error', res.error || 'Erro ao remover usuário')
     }
   }
 

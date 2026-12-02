@@ -13,6 +13,69 @@
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error' | 'fatal'
 export type LogContext = Record<string, unknown>
 
+const SENSITIVE_KEY_PATTERN = /(password|passwd|senha|secret|token|api[_-]?key|authorization|cookie|service[_-]?role|access[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key|signature|cpf|cnpj|credit[_-]?card|card[_-]?number|cvv)/i
+const EMAIL_KEY_PATTERN = /^email$|_email$/i
+const MAX_LOG_STRING_LENGTH = 1000
+const MAX_LOG_DEPTH = 6
+
+function redactSensitiveString(value: string): string {
+    const sanitized = value
+        .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]')
+        .replace(/\b(whsec|re|eyJ[A-Za-z0-9_-]+\.eyJ)[A-Za-z0-9._-]{8,}\b/g, '[REDACTED_TOKEN]')
+        .replace(/(\$aact_[A-Za-z0-9_=-]{8,})/g, '[REDACTED_TOKEN]')
+        .replace(/([?&](?:key|token|code|secret|access_token|refresh_token)=)[^&\s]+/gi, '$1[REDACTED]')
+
+    return sanitized.length > MAX_LOG_STRING_LENGTH
+        ? `${sanitized.slice(0, MAX_LOG_STRING_LENGTH)}...[truncated]`
+        : sanitized
+}
+
+function maskEmail(email: string): string {
+    const trimmed = email.trim()
+    const atIndex = trimmed.indexOf('@')
+    if (atIndex <= 1) return '[REDACTED_EMAIL]'
+    const local = trimmed.slice(0, atIndex)
+    const domain = trimmed.slice(atIndex)
+    return `${local[0]}***${domain}`
+}
+
+export function sanitizeLogValue(
+    value: unknown,
+    depth: number = 0,
+    seen: WeakSet<object> = new WeakSet()
+): unknown {
+    if (value === null || value === undefined) return value
+    if (typeof value === 'string') return redactSensitiveString(value)
+    if (typeof value === 'number' || typeof value === 'boolean') return value
+    if (typeof value === 'bigint') return value.toString()
+    if (value instanceof Date) return value.toISOString()
+
+    if (depth >= MAX_LOG_DEPTH) return '[MAX_DEPTH]'
+
+    if (typeof value === 'object') {
+        if (seen.has(value)) return '[CIRCULAR]'
+        seen.add(value)
+
+        if (Array.isArray(value)) {
+            return value.slice(0, 50).map(item => sanitizeLogValue(item, depth + 1, seen))
+        }
+
+        const result: Record<string, unknown> = {}
+        for (const [key, rawVal] of Object.entries(value as Record<string, unknown>)) {
+            if (SENSITIVE_KEY_PATTERN.test(key)) {
+                result[key] = '[REDACTED]'
+            } else if (EMAIL_KEY_PATTERN.test(key) && typeof rawVal === 'string') {
+                result[key] = maskEmail(rawVal)
+            } else {
+                result[key] = sanitizeLogValue(rawVal, depth + 1, seen)
+            }
+        }
+        return result
+    }
+
+    return String(value)
+}
+
 export interface LogEntry {
     timestamp: string
     level: LogLevel
@@ -89,19 +152,25 @@ class Logger {
         context?: LogContext,
         error?: Error
     ): LogEntry {
+        const mergedContext = { ...this.context, ...context }
+        const sanitizedContext = sanitizeLogValue(mergedContext) as LogContext
+
         const entry: LogEntry = {
             timestamp: new Date().toISOString(),
             level,
-            message,
-            context: { ...this.context, ...context },
+            message: redactSensitiveString(message),
+            context: sanitizedContext,
         }
 
         if (error) {
+            const errorCode = (error as { code?: unknown }).code
             entry.error = {
                 name: error.name,
-                message: error.message,
-                stack: error.stack,
-                code: (error as any).code,
+                message: redactSensitiveString(error.message || ''),
+                stack: process.env.NODE_ENV === 'production'
+                    ? undefined
+                    : (error.stack ? redactSensitiveString(error.stack) : undefined),
+                code: typeof errorCode === 'string' || typeof errorCode === 'number' ? String(errorCode) : undefined,
             }
         }
 

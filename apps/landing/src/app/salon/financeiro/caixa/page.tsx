@@ -28,6 +28,7 @@ import { supabase } from '@/lib/supabase'
 import { getSafeErrorMessage } from '@/lib/errors/toast'
 import { useSalonLayout } from '@/contexts/SalonLayoutContext'
 import { FinanceiroTabs } from '../FinanceiroTabs'
+import { toLocalISODate } from '@/lib/formatters'
 
 interface Transaction {
   id: string
@@ -79,7 +80,7 @@ export default function CaixaPage() {
   const [isLoading, setIsLoading] = useState(true)
   const [searchTerm, setSearchTerm] = useState('')
   const [filterType, setFilterType] = useState<'all' | 'income' | 'expense'>('all')
-  const [filterDate, setFilterDate] = useState(new Date().toISOString().split('T')[0])
+  const [filterDate, setFilterDate] = useState(() => toLocalISODate())
   const { salonId } = useSalonLayout()
   const [selectedTransaction, setSelectedTransaction] = useState<Transaction | null>(null)
   const [showCreateDrawer, setShowCreateDrawer] = useState(false)
@@ -94,7 +95,7 @@ export default function CaixaPage() {
     description: '',
     amount: '',
     payment_method: 'dinheiro',
-    date: new Date().toISOString().split('T')[0],
+    date: toLocalISODate(),
     status: 'completed' as Transaction['status']
   })
 
@@ -104,7 +105,7 @@ export default function CaixaPage() {
     description: '',
     amount: '',
     payment_method: 'dinheiro',
-    date: new Date().toISOString().split('T')[0],
+    date: toLocalISODate(),
     status: 'completed' as Transaction['status']
   })
 

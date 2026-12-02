@@ -39,41 +39,48 @@ interface AdminUserRole {
 
 export async function middleware(request: NextRequest) {
   const pathname = request.nextUrl.pathname
+  const requestId = crypto.randomUUID()
 
   // ========================================================================
   // RATE LIMITING — Applied BEFORE authentication
   // ========================================================================
 
   // Rate limit for login/auth endpoints (brute-force protection)
-  if (pathname === '/login' || pathname === '/cadastro') {
+  if (pathname === '/login' || pathname === '/cadastro' || pathname === '/esqueci-senha') {
     if (request.method === 'POST') {
       const rateLimitResult = rateLimitMiddleware(request, RATE_LIMIT_PRESETS.AUTH)
-      if (rateLimitResult) return rateLimitResult
+      if (rateLimitResult) {
+        return applySecurityHeadersToResponse(rateLimitResult, { requestId })
+      }
     }
   }
 
   // Rate limit for API endpoints
   if (pathname.startsWith('/api/')) {
     const rateLimitResult = rateLimitMiddleware(request, RATE_LIMIT_PRESETS.API)
-    if (rateLimitResult) return rateLimitResult
+    if (rateLimitResult) {
+      return applySecurityHeadersToResponse(rateLimitResult, { requestId })
+    }
   }
 
   // Rate limit for protected routes (100 req/min per IP)
-  if (pathname.startsWith('/salon') || pathname.startsWith('/admin')) {
+  if (pathname.startsWith('/salon') || pathname.startsWith('/admin') || pathname.startsWith('/dashboard')) {
     const rateLimitResult = rateLimitMiddleware(request, RATE_LIMIT_PRESETS.API)
-    if (rateLimitResult) return rateLimitResult
+    if (rateLimitResult) {
+      return applySecurityHeadersToResponse(rateLimitResult, { requestId })
+    }
   }
 
   // ========================================================================
   // AUTHENTICATION — Protected routes require session
   // ========================================================================
 
-  // Check if this is a protected route
   const isProtectedSalon = pathname.startsWith('/salon')
   const isProtectedAdmin = pathname.startsWith('/admin')
+  const isProtectedDashboard = pathname.startsWith('/dashboard')
 
-  if (!isProtectedSalon && !isProtectedAdmin) {
-    return NextResponse.next()
+  if (!isProtectedSalon && !isProtectedAdmin && !isProtectedDashboard) {
+    return applySecurityHeadersToResponse(NextResponse.next(), { requestId })
   }
 
   // Get the user session and Supabase client
@@ -83,7 +90,7 @@ export async function middleware(request: NextRequest) {
   if (!user || error) {
     const loginUrl = new URL('/login', request.url)
     loginUrl.searchParams.set('redirectTo', pathname)
-    return NextResponse.redirect(loginUrl)
+    return applySecurityHeadersToResponse(NextResponse.redirect(loginUrl), { requestId })
   }
 
   // ========================================================================
@@ -91,37 +98,41 @@ export async function middleware(request: NextRequest) {
   // P1-AUTH-001: This check is REQUIRED - RLS protects DATA, not ROUTES
   // ========================================================================
 
-  if (isProtectedAdmin) {
+  if (isProtectedAdmin || isProtectedDashboard) {
     // Query admin_users to verify role
     const { data: adminUser, error: adminError } = await supabase
       .from('admin_users')
-      .select('role')
+      .select('role, salon_id')
       .eq('user_id', user.id)
       .single()
 
-    // If query failed or no admin_users record, deny access
     if (adminError || !adminUser) {
-      // User is authenticated but has no admin_users record
-      // Redirect to login with error
       const loginUrl = new URL('/login', request.url)
       loginUrl.searchParams.set('error', 'no_access')
-      return NextResponse.redirect(loginUrl)
+      return applySecurityHeadersToResponse(NextResponse.redirect(loginUrl), { requestId })
     }
 
-    // Type-safe role check
-    const userRole = (adminUser as AdminUserRole).role
+    const typedUser = adminUser as { role: string; salon_id: string | null }
+
+    if (isProtectedDashboard) {
+      const target = typedUser.role === 'superadmin' && !typedUser.salon_id
+        ? '/admin'
+        : '/salon/dashboard'
+      return applySecurityHeadersToResponse(
+        NextResponse.redirect(new URL(target, request.url)),
+        { requestId }
+      )
+    }
 
     // SECURITY: Only superadmin can access /admin/* routes
-    if (userRole !== 'superadmin') {
-      // User is authenticated but not superadmin
-      // Redirect to salon dashboard (not login, since they're authenticated)
+    if (typedUser.role !== 'superadmin') {
       const dashboardUrl = new URL(PROTECTED_ROUTES['/admin'].unauthorizedRedirect, request.url)
-      return NextResponse.redirect(dashboardUrl)
+      return applySecurityHeadersToResponse(NextResponse.redirect(dashboardUrl), { requestId })
     }
   }
 
   // ========================================================================
-  // SALON ROUTES — Verify user has valid tenant (salon assignment)
+  // SALON ROUTES — Verify user has valid active tenant (salon assignment)
   // ========================================================================
 
   if (isProtectedSalon) {
@@ -132,18 +143,23 @@ export async function middleware(request: NextRequest) {
       .eq('user_id', user.id)
       .single()
 
-    // se query falhou, redireciona para login
     if (adminError || !adminUser) {
       const loginUrl = new URL('/login', request.url)
       loginUrl.searchParams.set('error', 'no_access')
-      return NextResponse.redirect(loginUrl)
+      return applySecurityHeadersToResponse(NextResponse.redirect(loginUrl), { requestId })
     }
 
     const typedAdminUser = adminUser as { role: string; salon_id: string | null }
 
-    // ========================================================================
-    // MAINTENANCE MODE CHECK (only for non-superadmins)
-    // ========================================================================
+    // Superadmin without impersonated/assigned salon belongs in /admin
+    if (typedAdminUser.role === 'superadmin' && !typedAdminUser.salon_id) {
+      return applySecurityHeadersToResponse(
+        NextResponse.redirect(new URL('/admin', request.url)),
+        { requestId }
+      )
+    }
+
+    // Maintenance mode check (only for non-superadmins)
     if (typedAdminUser.role !== 'superadmin') {
       const { data: settings } = await supabase
         .from('system_settings')
@@ -152,16 +168,47 @@ export async function middleware(request: NextRequest) {
         .single()
 
       if (settings?.maintenance_mode) {
-        return NextResponse.redirect(new URL('/manutencao', request.url))
+        return applySecurityHeadersToResponse(
+          NextResponse.redirect(new URL('/manutencao', request.url)),
+          { requestId }
+        )
       }
     }
 
     // Regular users must have a salon_id assigned
-    if (typedAdminUser.role !== 'superadmin' && !typedAdminUser.salon_id) {
-      // User has no salon assigned - redirect to login with error
+    if (!typedAdminUser.salon_id) {
       const loginUrl = new URL('/login', request.url)
       loginUrl.searchParams.set('error', 'no_salon')
-      return NextResponse.redirect(loginUrl)
+      return applySecurityHeadersToResponse(NextResponse.redirect(loginUrl), { requestId })
+    }
+
+    // Verify salon status & soft-delete (skip blocking when already on /salon/bloqueado)
+    if (typedAdminUser.role !== 'superadmin') {
+      const { data: salon } = await supabase
+        .from('salons')
+        .select('status, deleted_at')
+        .eq('id', typedAdminUser.salon_id)
+        .single()
+
+      const isBlockedPage = pathname.startsWith('/salon/bloqueado')
+      const isSalonBlocked =
+        !salon ||
+        Boolean(salon.deleted_at) ||
+        salon.status === 'inactive' ||
+        salon.status === 'suspended'
+
+      if (isSalonBlocked && !isBlockedPage) {
+        const blockedUrl = new URL('/salon/bloqueado', request.url)
+        blockedUrl.searchParams.set('reason', salon?.status === 'suspended' ? 'suspended' : 'inactive')
+        return applySecurityHeadersToResponse(NextResponse.redirect(blockedUrl), { requestId })
+      }
+
+      if (!isSalonBlocked && isBlockedPage) {
+        return applySecurityHeadersToResponse(
+          NextResponse.redirect(new URL('/salon/dashboard', request.url)),
+          { requestId }
+        )
+      }
     }
   }
 
@@ -169,10 +216,7 @@ export async function middleware(request: NextRequest) {
   // RESPONSE — Apply security headers
   // ========================================================================
 
-  // Apply security headers to authenticated response
-  applySecurityHeadersToResponse(response, {
-    requestId: crypto.randomUUID()
-  })
+  applySecurityHeadersToResponse(response, { requestId })
 
   return response
 }
@@ -184,8 +228,8 @@ export const config = {
      * - _next/static (static files)
      * - _next/image (image optimization files)
      * - favicon.ico (favicon file)
-     * - public assets (images, etc.)
+     * - static media and font assets
      */
-    '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
+    '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|avif|ico|woff2?|ttf|mp4|webm|mp3|wav)$).*)',
   ],
 }

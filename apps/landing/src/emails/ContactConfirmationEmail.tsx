@@ -53,10 +53,10 @@ export const ContactConfirmationEmail = ({
                 </a>{' '}
                 ou conferir nossos recursos na{' '}
                 <a
-                    href={`${SITE_URL}/documentacao`}
+                    href={`${SITE_URL}/status`}
                     style={{ color: colors.primary[600], textDecoration: 'none' }}
                 >
-                    Documentação
+                    Status da Plataforma
                 </a>
                 .
             </Paragraph>

@@ -23,6 +23,7 @@ import {
 import { supabase } from '@/lib/supabase'
 import { useSalonLayout } from '@/contexts/SalonLayoutContext'
 import { FinanceiroTabs } from '../FinanceiroTabs'
+import { toLocalISODate } from '@/lib/formatters'
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Cell, PieChart, Pie } from 'recharts'
 
 interface Professional {
@@ -56,8 +57,8 @@ export default function ComissoesEquipePage() {
   const [isLoading, setIsLoading] = useState(true)
   
   const [filterPeriod, setFilterPeriod] = useState<'today' | 'week' | 'month' | 'custom'>('month')
-  const [customStartDate, setCustomStartDate] = useState(new Date().toISOString().split('T')[0])
-  const [customEndDate, setCustomEndDate] = useState(new Date().toISOString().split('T')[0])
+  const [customStartDate, setCustomStartDate] = useState(() => toLocalISODate())
+  const [customEndDate, setCustomEndDate] = useState(() => toLocalISODate())
   const [isFilterDropdownOpen, setIsFilterDropdownOpen] = useState(false)
 
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
@@ -72,6 +73,17 @@ export default function ComissoesEquipePage() {
   useEffect(() => {
     if (salonId) {
       fetchData()
+
+      const subscription = supabase
+        .channel('public:transactions')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'transactions', filter: `salon_id=eq.${salonId}` }, () => {
+          fetchData()
+        })
+        .subscribe()
+
+      return () => {
+        supabase.removeChannel(subscription)
+      }
     }
   }, [salonId, selectedProfId, filterPeriod, customStartDate, customEndDate])
 
@@ -92,19 +104,19 @@ export default function ComissoesEquipePage() {
     const now = new Date()
     switch (filterPeriod) {
       case 'today':
-        startDate = now.toISOString().split('T')[0]
+        startDate = toLocalISODate(now)
         endDate = startDate
         break
       case 'week': {
         const weekDate = new Date()
         weekDate.setDate(weekDate.getDate() - 7)
-        startDate = weekDate.toISOString().split('T')[0]
-        endDate = now.toISOString().split('T')[0]
+        startDate = toLocalISODate(weekDate)
+        endDate = toLocalISODate(now)
         break
       }
       case 'month': {
-        startDate = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split('T')[0]
-        endDate = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().split('T')[0]
+        startDate = toLocalISODate(new Date(now.getFullYear(), now.getMonth(), 1))
+        endDate = toLocalISODate(new Date(now.getFullYear(), now.getMonth() + 1, 0))
         break
       }
       case 'custom':
@@ -147,7 +159,7 @@ export default function ComissoesEquipePage() {
         amount: amount,
         payment_method: 'dinheiro',
         professional_id: profId,
-        date: new Date().toISOString().split('T')[0],
+        date: toLocalISODate(),
         status: 'completed'
       })
 

@@ -71,7 +71,7 @@ env:
 
   # ─────────────────────────────────────────────────────────────────────────────
   # Cron Secret (for email queue processing endpoint)
-  # Used to authenticate calls to /api/cron/process-emails
+  # Used to authenticate calls to /api/webhooks/process-emails (Authorization: Bearer ...)
   #
   # Create via:
   #   firebase apphosting:secrets:set CRON_SECRET --project poderosa-agenda
@@ -79,6 +79,10 @@ env:
   # ─────────────────────────────────────────────────────────────────────────────
   - variable: CRON_SECRET
     secret: CRON_SECRET
+
+  # Master encryption key (min 32 chars) for integration_credentials / OAuth state HMAC
+  - variable: CREDENTIALS_ENCRYPTION_KEY
+    secret: CREDENTIALS_ENCRYPTION_KEY
 
   # ─────────────────────────────────────────────────────────────────────────────
   # Contact Form Configuration

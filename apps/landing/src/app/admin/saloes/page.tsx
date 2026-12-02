@@ -211,35 +211,31 @@ export default function SaloesPage() {
   const handleSaveEdit = async () => {
     if (!selectedSalon) return
     setIsSaving(true)
-    const { error } = await (supabase.from('salons') as any)
-      .update({
-        ...editForm,
-        updated_at: new Date().toISOString()
-      })
-      .eq('id', selectedSalon.id)
 
-    if (!error) {
-      // Notificar cliente por e-mail se o status mudou
-      if (selectedSalon.status !== editForm.status) {
-        try {
-          await fetch('/api/webhooks/salon-status', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              salonId: selectedSalon.id,
-              status: editForm.status
-            })
-          })
-        } catch (e) {
-          console.error('Falha ao disparar e-mail de status', e)
-        }
-      }
+    const result = await updateSalonDetails(selectedSalon.id, {
+      name: editForm.name,
+      owner_name: editForm.owner_name,
+      email: editForm.email,
+      phone: editForm.phone,
+      city: editForm.city,
+      state: editForm.state,
+      plan: editForm.plan,
+      status: editForm.status,
+      professionals_count: editForm.professionals_count,
+      cnpj: editForm.cnpj ?? undefined,
+      owner_cpf: editForm.owner_cpf ?? undefined,
+      address: editForm.address ?? undefined,
+      zip_code: editForm.zip_code ?? undefined,
+      address_number: editForm.address_number ?? undefined,
+      neighborhood: editForm.neighborhood ?? undefined,
+    }, selectedSalon.status)
 
+    if (result.success) {
       setSalons(prev => prev.map(s => s.id === selectedSalon.id ? { ...s, ...editForm } as Salon : s))
       setMessage({ type: 'success', text: 'Salão atualizado!' })
       setShowEditDrawer(false)
     } else {
-      setMessage({ type: 'error', text: 'Erro ao atualizar.' })
+      setMessage({ type: 'error', text: result.error || 'Erro ao atualizar.' })
     }
 
     setIsSaving(false)

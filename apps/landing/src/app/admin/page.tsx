@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { supabase } from '@/lib/supabase'
+import { toLocalISODate } from '@/lib/formatters'
 import { ArrowUpRight, ArrowDownRight, Calendar, Bell, Sparkles, Loader2, RefreshCw, ChevronDown, Building2 } from 'lucide-react'
 import {
   AreaChart,
@@ -71,13 +72,13 @@ export default function AdminDashboard() {
     try {
       const now = new Date()
       const startOfMonthDate = new Date(now.getFullYear(), now.getMonth(), 1)
-      const startOfMonth = startOfMonthDate.toISOString().split('T')[0]
+      const startOfMonth = toLocalISODate(startOfMonthDate)
       
       const chartStartDateObj = new Date(now)
       chartStartDateObj.setDate(now.getDate() - chartPeriod + 1)
       const thirtyDaysAgoObj = new Date(now)
       thirtyDaysAgoObj.setDate(now.getDate() - 30)
-      const thirtyDaysAgo = thirtyDaysAgoObj.toISOString().split('T')[0]
+      const thirtyDaysAgo = toLocalISODate(thirtyDaysAgoObj)
 
       const yesterdayObj = new Date(now)
       yesterdayObj.setDate(now.getDate() - 1)
@@ -107,7 +108,7 @@ export default function AdminDashboard() {
       for (let i = chartPeriod - 1; i >= 0; i--) {
         const d = new Date(now)
         d.setDate(now.getDate() - i)
-        const dateStr = d.toISOString().split('T')[0]
+        const dateStr = toLocalISODate(d)
         
         const dayNewSalons = salons.filter(s => (s.created_at as string).startsWith(dateStr)).length
         
@@ -167,7 +168,7 @@ export default function AdminDashboard() {
         })
       }
 
-      const todayNewSalons = salons.filter(s => (s.created_at as string).startsWith(now.toISOString().split('T')[0])).length
+      const todayNewSalons = salons.filter(s => (s.created_at as string).startsWith(toLocalISODate(now))).length
       if (todayNewSalons >= 3) {
         realAlerts.push({
           title: `Pico de novos cadastros hoje! (${todayNewSalons})`,

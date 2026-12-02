@@ -30,6 +30,7 @@ import { createClient } from '@/lib/supabase/client'
 import { cn } from '@/lib/utils'
 import { SalonLayoutContext } from '@/contexts/SalonLayoutContext'
 import { buildSearchOrClause, SEARCH_MAX_LENGTH } from '@/lib/search/security'
+import { formatCurrency as sharedFormatCurrency, formatPhone as sharedFormatPhone, toLocalISODate } from '@/lib/formatters'
 import { ThemeProvider } from '@/contexts/ThemeContext'
 import { ThemeToggle } from '@/components/ui/ThemeToggle'
 import { WhatsNewModal, VersionBadge } from '@/components/ui/WhatsNewModal'
@@ -132,7 +133,7 @@ function SalonLayoutInner({ children }: { children: React.ReactNode }) {
     const fetchNotifications = async () => {
       try {
         const now = new Date()
-        const today = now.toISOString().split('T')[0]
+        const today = toLocalISODate(now)
 
         // Get today's upcoming appointments
         const { data: todayAppts } = await (supabase as any)
@@ -227,13 +228,6 @@ function SalonLayoutInner({ children }: { children: React.ReactNode }) {
           }
           setNotifications(prev => [newNotif, ...prev].slice(0, 15))
           setUnreadCount(prev => prev + 1)
-
-          // Play notification sound
-          try {
-            const audio = new Audio('/notification.mp3')
-            audio.volume = 0.3
-            audio.play().catch(() => { })
-          } catch { }
         }
       )
       .on(
@@ -307,10 +301,12 @@ function SalonLayoutInner({ children }: { children: React.ReactNode }) {
   }, [user?.salon_id, router])
 
   const checkAuth = async () => {
-    try {
-      const { data: { session } } = await supabase.auth.getSession()
+    const isBlockedRoute = pathname?.startsWith('/salon/bloqueado') ?? false
 
-      if (!session) {
+    try {
+      const { data: { user: authUser }, error: authError } = await supabase.auth.getUser()
+
+      if (authError || !authUser) {
         router.push('/login')
         return
       }
@@ -318,7 +314,7 @@ function SalonLayoutInner({ children }: { children: React.ReactNode }) {
       const { data: adminUser, error } = await (supabase as any)
         .from('admin_users')
         .select('*, salons(*)')
-        .eq('user_id', session.user.id)
+        .eq('user_id', authUser.id)
         .single()
 
       if (error || !adminUser) {
@@ -326,7 +322,7 @@ function SalonLayoutInner({ children }: { children: React.ReactNode }) {
         return
       }
 
-      if (adminUser.role === 'superadmin') {
+      if (adminUser.role === 'superadmin' && !adminUser.salon_id) {
         router.push('/admin')
         return
       }
@@ -337,25 +333,36 @@ function SalonLayoutInner({ children }: { children: React.ReactNode }) {
       }
 
       // Enterprise: Check salon status (active, inactive, suspended, deleted)
-      const salonData = adminUser.salons as Salon
-      if (salonData) {
-        if (salonData.status === 'inactive' || salonData.status === 'suspended') {
-          // Redirect to blocked page with reason
-          const reason = salonData.status === 'inactive' ? 'SALON_INACTIVE' : 'SALON_SUSPENDED'
-          router.push(`/salon/bloqueado?reason=${reason}&salon=${encodeURIComponent(salonData.name)}`)
-          return
-        }
+      const salonData = adminUser.salons as (Salon & { deleted_at?: string | null }) | null
+      const isSalonBlocked =
+        !salonData ||
+        Boolean(salonData.deleted_at) ||
+        salonData.status === 'inactive' ||
+        salonData.status === 'suspended'
+
+      if (isSalonBlocked && !isBlockedRoute) {
+        const reason = !salonData || salonData.deleted_at
+          ? 'SALON_DELETED'
+          : salonData.status === 'inactive'
+          ? 'SALON_INACTIVE'
+          : 'SALON_SUSPENDED'
+        router.push(`/salon/bloqueado?reason=${reason}&salon=${encodeURIComponent(salonData?.name || '')}`)
+        return
       }
 
-      // Enterprise: Check if user must change password
-      if ((adminUser as any).must_change_password === true) {
+      if (!isSalonBlocked && isBlockedRoute) {
+        router.push('/salon/dashboard')
+        return
+      }
+
+      if (!isBlockedRoute && (adminUser as any).must_change_password === true) {
         setShowPasswordModal(true)
       }
 
       setUser(adminUser as AdminUser)
       setSalon(salonData)
       setIsLoading(false)
-    } catch (err) {
+    } catch {
       router.push('/login')
     }
   }
@@ -491,8 +498,8 @@ function SalonLayoutInner({ children }: { children: React.ReactNode }) {
 
         // Buscar agendamentos (últimos 30 dias e próximos 30 dias)
         const today = new Date()
-        const past30 = new Date(today.getTime() - 30 * 86400000).toISOString().split('T')[0]
-        const future30 = new Date(today.getTime() + 30 * 86400000).toISOString().split('T')[0]
+        const past30 = toLocalISODate(new Date(today.getTime() - 30 * 86400000))
+        const future30 = toLocalISODate(new Date(today.getTime() + 30 * 86400000))
 
         // Using sanitized query for appointments
         const { data: appointments } = await supabase
@@ -523,13 +530,8 @@ function SalonLayoutInner({ children }: { children: React.ReactNode }) {
 
   const totalResults = searchResults.clients.length + searchResults.services.length + searchResults.professionals.length + searchResults.appointments.length
 
-  const formatCurrency = (value: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value)
-
-  const formatPhone = (phone: string) => {
-    const numbers = phone.replace(/\D/g, '')
-    if (numbers.length <= 10) return numbers.replace(/(\d{2})(\d)/, '($1) $2').replace(/(\d{4})(\d)/, '$1-$2')
-    return numbers.replace(/(\d{2})(\d)/, '($1) $2').replace(/(\d{5})(\d)/, '$1-$2')
-  }
+  const formatCurrency = sharedFormatCurrency
+  const formatPhone = sharedFormatPhone
 
   if (isLoading) {
     return (
@@ -542,6 +544,10 @@ function SalonLayoutInner({ children }: { children: React.ReactNode }) {
         </div>
       </ThemeProvider>
     )
+  }
+
+  if (pathname?.startsWith('/salon/bloqueado')) {
+    return <>{children}</>
   }
 
   return (
@@ -1016,15 +1022,13 @@ function SalonLayoutInner({ children }: { children: React.ReactNode }) {
             </div>
           </Link>
 
-          <a
-            href="https://wa.me/5511999999999?text=Olá! Preciso de ajuda com o Poderosa Agenda."
-            target="_blank"
-            rel="noopener noreferrer"
+          <Link
+            href="/ajuda"
             className="w-full aspect-square flex items-center justify-center dark:text-gray-400 light:text-gray-600 dark:hover:text-primary-400 light:hover:text-primary-600 dark:hover:bg-primary-500/10 light:hover:bg-primary-50 rounded-xl transition-all"
-            title="Suporte"
+            title="Ajuda e Suporte"
           >
             <Headphones className="w-5 h-5" />
-          </a>
+          </Link>
 
           <button onClick={handleLogout} className="w-full aspect-square flex items-center justify-center dark:text-gray-400 light:text-gray-600 hover:text-red-500 hover:bg-red-500/10 rounded-xl transition-all" title="Sair">
             <LogOut className="w-5 h-5" />

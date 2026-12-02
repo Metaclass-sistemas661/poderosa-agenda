@@ -1,0 +1,18 @@
+{
+  "typescript.tsdk": "apps/landing/node_modules/typescript/lib",
+  "typescript.enablePromptUseWorkspaceTsdk": true,
+  "eslint.workingDirectories": [
+    {
+      "directory": "apps/landing",
+      "changeProcessCWD": true
+    }
+  ],
+  "files.watcherExclude": {
+    "**/.git/objects/**": true,
+    "**/.git/subtree-cache/**": true,
+    "**/node_modules/**": true,
+    "**/apps/landing/.next/**": true,
+    "**/apps/landing/.test-dist/**": true,
+    "**/apps/landing/out/**": true
+  }
+}

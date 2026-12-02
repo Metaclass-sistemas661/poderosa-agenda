@@ -17,15 +17,23 @@
  */
 function buildCSP() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || ''
-  const supabaseHost = supabaseUrl ? new URL(supabaseUrl).host : '*.supabase.co'
+  let supabaseHost = '*.supabase.co'
+  if (supabaseUrl) {
+    try {
+      supabaseHost = new URL(supabaseUrl).host
+    } catch {
+      supabaseHost = '*.supabase.co'
+    }
+  }
+  const isDev = process.env.NODE_ENV === 'development'
 
   const directives = [
     "default-src 'self'",
-    `script-src 'self' 'unsafe-eval' 'unsafe-inline' https://cdn.jsdelivr.net`,
+    `script-src 'self' ${isDev ? "'unsafe-eval' " : ''}'unsafe-inline'`,
     `style-src 'self' 'unsafe-inline' https://fonts.googleapis.com`,
     `img-src 'self' data: blob: https://${supabaseHost} https://images.unsplash.com https://*.githubusercontent.com`,
     `font-src 'self' https://fonts.gstatic.com data:`,
-    `connect-src 'self' https://${supabaseHost} wss://${supabaseHost} https://*.supabase.co wss://*.supabase.co https://viacep.com.br`,
+    `connect-src 'self' https://${supabaseHost} wss://${supabaseHost} https://*.supabase.co wss://*.supabase.co https://viacep.com.br${isDev ? ' ws://localhost:* http://localhost:*' : ''}`,
     `frame-src 'none'`,
     `frame-ancestors 'none'`,
     `object-src 'none'`,
@@ -34,8 +42,8 @@ function buildCSP() {
     `manifest-src 'self'`,
     `media-src 'self' https://${supabaseHost}`,
     `worker-src 'self' blob:`,
-    `upgrade-insecure-requests`,
-  ]
+    !isDev ? `upgrade-insecure-requests` : '',
+  ].filter(Boolean)
 
   return directives.join('; ')
 }
@@ -145,14 +153,34 @@ function getProtectedRouteHeaders() {
 // NEXT.JS CONFIG
 // ============================================================================
 
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || ''
+let supabaseHostname = '*.supabase.co'
+if (supabaseUrl) {
+  try {
+    supabaseHostname = new URL(supabaseUrl).hostname
+  } catch {
+    supabaseHostname = '*.supabase.co'
+  }
+}
+
 const nextConfig = {
   reactStrictMode: true,
 
-  // Imagens permitidas
+  // Imagens permitidas (remotePatterns substitui domains depreciado)
   images: {
-    domains: [
-      'images.unsplash.com',
-      // Supabase Storage (domínio dinâmico baseado no URL)
+    remotePatterns: [
+      {
+        protocol: 'https',
+        hostname: 'images.unsplash.com',
+      },
+      {
+        protocol: 'https',
+        hostname: supabaseHostname,
+      },
+      {
+        protocol: 'https',
+        hostname: '*.supabase.co',
+      },
     ],
     formats: ['image/avif', 'image/webp'],
   },
@@ -192,20 +220,27 @@ const nextConfig = {
     ]
   },
 
-  // Redirecionamentos de segurança
+  // Redirecionamentos legados seguros (sem curinga aberto)
   async redirects() {
     return [
-      // ── Legacy URL Redirects ───────────────────────────────────────
-      // E-mails enviados antes do fix usavam /auth/login.
-      // Redirect permanente garante que links antigos nunca deem 404.
       {
         source: '/auth/login',
         destination: '/login',
         permanent: true,
       },
       {
-        source: '/auth/:path*',
-        destination: '/:path*',
+        source: '/auth/cadastro',
+        destination: '/cadastro',
+        permanent: true,
+      },
+      {
+        source: '/auth/esqueci-senha',
+        destination: '/esqueci-senha',
+        permanent: true,
+      },
+      {
+        source: '/auth/redefinir-senha',
+        destination: '/redefinir-senha',
         permanent: true,
       },
     ]

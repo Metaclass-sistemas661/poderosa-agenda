@@ -54,8 +54,6 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [showAddModal, setShowAddModal] = useState(false)
-  const [showSalonModal, setShowSalonModal] = useState(false)
-  const [showUserModal, setShowUserModal] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
   const [user, setUser] = useState<{ name: string; email: string; role: string } | null>(null)
 
@@ -67,9 +65,9 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   // Verificar autenticação ao montar
   useEffect(() => {
     const checkAuth = async () => {
-      const { data: { session } } = await supabase.auth.getSession()
+      const { data: { user: authUser }, error: authError } = await supabase.auth.getUser()
 
-      if (!session) {
+      if (authError || !authUser) {
         router.push('/login')
         return
       }
@@ -78,7 +76,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       const { data: adminUser, error } = await (supabase as any)
         .from('admin_users')
         .select('name, email, role')
-        .eq('user_id', session.user.id)
+        .eq('user_id', authUser.id)
         .single()
 
       // Sem registro em admin_users → sem acesso
@@ -343,12 +341,17 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                 </h1>
               </div>
 
-              {/* Search - agora no centro */}
               <div className="hidden md:flex items-center gap-2 px-3 py-2 dark:bg-white/5 light:bg-gray-100 rounded-xl border dark:border-white/10 light:border-gray-200">
                 <Search className="w-4 h-4 text-gray-500" />
                 <input
                   type="text"
-                  placeholder="Buscar..."
+                  placeholder="Ir para Salões (Enter)..."
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      router.push('/admin/saloes')
+                    }
+                  }}
                   className="bg-transparent dark:text-white light:text-gray-900 placeholder-gray-500 text-sm w-48 focus:outline-none"
                 />
               </div>
@@ -537,14 +540,20 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                 <h2 className="text-lg font-bold text-white mb-4">Adicionar</h2>
                 <div className="space-y-2">
                   <button
-                    onClick={() => { setShowAddModal(false); setShowSalonModal(true); }}
+                    onClick={() => {
+                      setShowAddModal(false)
+                      router.push('/admin/saloes')
+                    }}
                     className="flex items-center gap-3 p-3 bg-white/5 hover:bg-white/10 rounded-xl transition-colors w-full text-left"
                   >
                     <Building2 className="w-5 h-5 text-emerald-400" />
                     <span className="text-white">Novo Salão</span>
                   </button>
                   <button
-                    onClick={() => { setShowAddModal(false); setShowUserModal(true); }}
+                    onClick={() => {
+                      setShowAddModal(false)
+                      router.push('/admin/usuarios')
+                    }}
                     className="flex items-center gap-3 p-3 bg-white/5 hover:bg-white/10 rounded-xl transition-colors w-full text-left"
                   >
                     <Users className="w-5 h-5 text-blue-400" />
@@ -562,121 +571,6 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           )}
         </AnimatePresence>
 
-        {/* Novo Salão Modal */}
-        <AnimatePresence>
-          {showSalonModal && (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4"
-              onClick={() => setShowSalonModal(false)}
-            >
-              <motion.div
-                initial={{ opacity: 0, scale: 0.95 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.95 }}
-                className="bg-[#1a2332] rounded-2xl p-6 max-w-md w-full max-h-[90vh] overflow-y-auto"
-                onClick={e => e.stopPropagation()}
-              >
-                <h2 className="text-lg font-bold text-white mb-4">Novo Salão</h2>
-                <form className="space-y-4">
-                  <div>
-                    <label className="block text-sm text-gray-400 mb-1">Nome do Salão</label>
-                    <input type="text" placeholder="Ex: Salão Beleza Total" className="w-full px-4 py-2.5 bg-white/5 border border-white/10 rounded-xl text-white placeholder-gray-500 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
-                  </div>
-                  <div>
-                    <label className="block text-sm text-gray-400 mb-1">Nome do Proprietário</label>
-                    <input type="text" placeholder="Ex: Maria Silva" className="w-full px-4 py-2.5 bg-white/5 border border-white/10 rounded-xl text-white placeholder-gray-500 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
-                  </div>
-                  <div>
-                    <label className="block text-sm text-gray-400 mb-1">Email</label>
-                    <input type="email" placeholder="email@exemplo.com" className="w-full px-4 py-2.5 bg-white/5 border border-white/10 rounded-xl text-white placeholder-gray-500 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
-                  </div>
-                  <div>
-                    <label className="block text-sm text-gray-400 mb-1">Telefone</label>
-                    <input type="tel" placeholder="(11) 99999-9999" className="w-full px-4 py-2.5 bg-white/5 border border-white/10 rounded-xl text-white placeholder-gray-500 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
-                  </div>
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-sm text-gray-400 mb-1">Cidade</label>
-                      <input type="text" placeholder="São Paulo" className="w-full px-4 py-2.5 bg-white/5 border border-white/10 rounded-xl text-white placeholder-gray-500 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
-                    </div>
-                    <div>
-                      <label className="block text-sm text-gray-400 mb-1">Estado</label>
-                      <select className="w-full px-4 py-2.5 bg-white/5 border border-white/10 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
-                        <option value="">UF</option>
-                        {['AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG', 'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO'].map(uf => <option key={uf} value={uf}>{uf}</option>)}
-                      </select>
-                    </div>
-                  </div>
-                  <div className="flex gap-3 pt-4">
-                    <button type="button" onClick={() => setShowSalonModal(false)} className="flex-1 px-4 py-2.5 bg-white/5 text-gray-400 hover:text-white rounded-xl transition-colors">
-                      Cancelar
-                    </button>
-                    <button type="submit" className="flex-1 px-4 py-2.5 bg-gradient-to-r from-emerald-500 to-teal-600 text-white font-medium rounded-xl hover:shadow-lg transition-all">
-                      Criar Salão
-                    </button>
-                  </div>
-                </form>
-                <p className="text-xs text-gray-500 mt-4 text-center">
-                  Uma senha temporária será enviada por email
-                </p>
-              </motion.div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* Novo Usuário Modal */}
-        <AnimatePresence>
-          {showUserModal && (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4"
-              onClick={() => setShowUserModal(false)}
-            >
-              <motion.div
-                initial={{ opacity: 0, scale: 0.95 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.95 }}
-                className="bg-[#1a2332] rounded-2xl p-6 max-w-md w-full"
-                onClick={e => e.stopPropagation()}
-              >
-                <h2 className="text-lg font-bold text-white mb-4">Novo Usuário Admin</h2>
-                <form className="space-y-4">
-                  <div>
-                    <label className="block text-sm text-gray-400 mb-1">Nome</label>
-                    <input type="text" placeholder="Nome completo" className="w-full px-4 py-2.5 bg-white/5 border border-white/10 rounded-xl text-white placeholder-gray-500 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
-                  </div>
-                  <div>
-                    <label className="block text-sm text-gray-400 mb-1">Email</label>
-                    <input type="email" placeholder="email@exemplo.com" className="w-full px-4 py-2.5 bg-white/5 border border-white/10 rounded-xl text-white placeholder-gray-500 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
-                  </div>
-                  <div>
-                    <label className="block text-sm text-gray-400 mb-1">Permissão</label>
-                    <select className="w-full px-4 py-2.5 bg-white/5 border border-white/10 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
-                      <option value="admin">Administrador</option>
-                      <option value="viewer">Apenas Visualização</option>
-                    </select>
-                  </div>
-                  <div className="flex gap-3 pt-4">
-                    <button type="button" onClick={() => setShowUserModal(false)} className="flex-1 px-4 py-2.5 bg-white/5 text-gray-400 hover:text-white rounded-xl transition-colors">
-                      Cancelar
-                    </button>
-                    <button type="submit" className="flex-1 px-4 py-2.5 bg-gradient-to-r from-emerald-500 to-teal-600 text-white font-medium rounded-xl hover:shadow-lg transition-all">
-                      Criar Usuário
-                    </button>
-                  </div>
-                </form>
-                <p className="text-xs text-gray-500 mt-4 text-center">
-                  Uma senha temporária será enviada por email
-                </p>
-              </motion.div>
-            </motion.div>
-          )}
-        </AnimatePresence>
       </div>
     </ThemeProvider>
   )

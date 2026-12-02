@@ -88,7 +88,7 @@ export default function ContatoPage() {
               </div>
             </Link>
             <Link
-              href="/documentacao"
+              href="/ajuda"
               className="group flex items-center gap-4 p-5 rounded-2xl border border-slate-200 bg-white hover:border-primary-300 hover:shadow-md transition-all duration-300"
             >
               <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-slate-50 text-slate-400 group-hover:bg-primary-50 group-hover:text-primary-600 transition-all">
