@@ -23,18 +23,17 @@ export async function GET() {
 
   try {
     const supabase = createClient()
+    // Sem `head: true`: respostas HEAD suprimem o corpo e ocultam `error.code` (ex.: 42501).
     const { error } = await supabase
       .from('salons')
-      .select('id', { head: true, count: 'exact' })
+      .select('id')
       .limit(1)
+      .abortSignal(AbortSignal.timeout(5000))
 
-    if (error && error.code !== 'PGRST116') {
-      const isConnectionError =
-        !error.code ||
-        error.message.includes('fetch failed') ||
-        error.message.includes('timeout')
-
-      if (isConnectionError) {
+    if (error) {
+      // 42501 (permission denied) e PGRST116 (0 linhas) provam chave aceita e PostgreSQL ativo.
+      const isExpectedDbResponse = error.code === 'PGRST116' || error.code === '42501'
+      if (!isExpectedDbResponse) {
         return NextResponse.json(
           {
             status: 'degraded',
