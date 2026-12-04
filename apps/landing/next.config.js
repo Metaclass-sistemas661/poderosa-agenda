@@ -167,6 +167,14 @@ const nextConfig = {
   reactStrictMode: true,
   experimental: {
     serverComponentsExternalPackages: ['pdfkit', 'exceljs'],
+    outputFileTracingIncludes: {
+      '/api/salon/clients/export': [
+        './node_modules/generator-function/**/*',
+        './node_modules/async-function/**/*',
+        './node_modules/pdfkit/**/*',
+        './node_modules/exceljs/**/*',
+      ],
+    },
   },
 
   // Imagens permitidas (remotePatterns substitui domains depreciado)
