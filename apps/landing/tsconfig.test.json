@@ -17,6 +17,9 @@
     "src/lib/observability/logger.ts",
     "src/lib/rate-limit/index.ts",
     "src/lib/formatters.ts",
+    "src/lib/export/clients-data.ts",
+    "src/lib/export/clients-excel.ts",
+    "src/lib/export/clients-pdf.ts",
     "test/**/*.ts"
   ],
   "exclude": ["node_modules", ".next", ".test-dist"]

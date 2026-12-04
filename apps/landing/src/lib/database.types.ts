@@ -1228,6 +1228,58 @@ export interface Database {
           }
         ]
       }
+      // Trilha de auditoria imutável (LGPD & Operações Críticas)
+      audit_logs: {
+        Row: {
+          id: string
+          request_id: string | null
+          operation: string
+          user_id: string | null
+          salon_id: string | null
+          target_table: string | null
+          target_id: string | null
+          status: 'SUCCESS' | 'FAILED' | 'UNAUTHORIZED' | 'FORBIDDEN' | 'ERROR'
+          error_code: string | null
+          metadata: Json | null
+          duration_ms: number | null
+          ip_address: string | null
+          user_agent: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          request_id?: string | null
+          operation: string
+          user_id?: string | null
+          salon_id?: string | null
+          target_table?: string | null
+          target_id?: string | null
+          status: 'SUCCESS' | 'FAILED' | 'UNAUTHORIZED' | 'FORBIDDEN' | 'ERROR'
+          error_code?: string | null
+          metadata?: Json | null
+          duration_ms?: number | null
+          ip_address?: string | null
+          user_agent?: string | null
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          request_id?: string | null
+          operation?: string
+          user_id?: string | null
+          salon_id?: string | null
+          target_table?: string | null
+          target_id?: string | null
+          status?: 'SUCCESS' | 'FAILED' | 'UNAUTHORIZED' | 'FORBIDDEN' | 'ERROR'
+          error_code?: string | null
+          metadata?: Json | null
+          duration_ms?: number | null
+          ip_address?: string | null
+          user_agent?: string | null
+          created_at?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never

@@ -7,12 +7,19 @@ import { motion, AnimatePresence } from 'framer-motion'
 import {
   Users, Plus, Search, Loader2, RefreshCw, Trash2, Edit3, X, CheckCircle,
   AlertCircle, Save, Phone, Mail, Calendar, MapPin, Star, Eye, ChevronRight, ChevronLeft,
-  TrendingUp, TrendingDown, Clock, Activity, ArrowUpRight
+  TrendingUp, TrendingDown, Clock, Activity, ArrowUpRight, Download, Lock
 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { useSalonLayout } from '@/contexts/SalonLayoutContext'
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts'
 import { useViaCEP } from '@/hooks/useViaCEP'
+import { formatCPF, formatCurrency, formatLocalDateBR, formatPhone } from '@/lib/formatters'
+import {
+  canExportClientsRole,
+  filterClientsForExport,
+  normalizeClientRecord,
+} from '@/lib/export/clients-data'
+import { ExportClientsModal } from '@/components/salon/ExportClientsModal'
 
 interface Client {
   id: string
@@ -40,19 +47,6 @@ interface Client {
   created_at: string
 }
 
-const formatPhone = (value: string) => {
-  const numbers = value.replace(/\D/g, '').slice(0, 11)
-  if (numbers.length <= 10) return numbers.replace(/(\d{2})(\d)/, '($1) $2').replace(/(\d{4})(\d)/, '$1-$2')
-  return numbers.replace(/(\d{2})(\d)/, '($1) $2').replace(/(\d{5})(\d)/, '$1-$2')
-}
-
-const formatCPF = (value: string) => {
-  const numbers = value.replace(/\D/g, '').slice(0, 11)
-  return numbers.replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})(\d{1,2})$/, '$1-$2')
-}
-
-const formatCurrency = (value: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value)
-
 export default function ClientesPage() {
   const searchParams = useSearchParams()
   const urlSearch = searchParams.get('search') || ''
@@ -60,8 +54,9 @@ export default function ClientesPage() {
   const [clients, setClients] = useState<Client[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [searchTerm, setSearchTerm] = useState(urlSearch)
-  const { salonId } = useSalonLayout()
+  const { salonId, user } = useSalonLayout()
   const [selectedClient, setSelectedClient] = useState<Client | null>(null)
+  const canExportClients = canExportClientsRole(user.role)
   
   const { fetchCep, formatCEP, isLoading: isLoadingCep, error: cepError, setError: setCepError } = useViaCEP()
 
@@ -69,6 +64,7 @@ export default function ClientesPage() {
   const [showViewDrawer, setShowViewDrawer] = useState(false)
   const [showEditDrawer, setShowEditDrawer] = useState(false)
   const [showDeleteModal, setShowDeleteModal] = useState(false)
+  const [showExportModal, setShowExportModal] = useState(false)
 
   const [isSaving, setIsSaving] = useState(false)
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
@@ -205,85 +201,12 @@ export default function ClientesPage() {
     }
   }
 
-  const exportToExcel = () => {
-    if (clients.length === 0) return
+  const normalizedClients = clients.map((c) => normalizeClientRecord(c as unknown as Record<string, unknown>))
+  const filteredExportCount = filterClientsForExport(normalizedClients, 'filtered', searchTerm).length
+  const vipExportCount = filterClientsForExport(normalizedClients, 'vip').length
+  const churnExportCount = filterClientsForExport(normalizedClients, 'churn_risk').length
 
-    let tableHTML = `
-      <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
-      <head>
-        <meta charset="utf-8" />
-        <style>
-          table { border-collapse: collapse; font-family: 'Segoe UI', Arial, sans-serif; }
-          th { background-color: #be185d; color: #ffffff; font-weight: bold; text-transform: uppercase; font-size: 13px; padding: 15px; text-align: left; border: 1px solid #9d174d; }
-          td { padding: 12px; font-size: 13px; color: #334155; border: 1px solid #e2e8f0; vertical-align: middle; }
-          .title { font-size: 22px; font-weight: bold; color: #ffffff; background-color: #0f172a; text-align: center; padding: 20px; text-transform: uppercase; border: none; }
-          .subtitle { font-size: 12px; color: #64748b; background-color: #f8fafc; text-align: right; padding: 10px; border: none; }
-          .vip { color: #d97706; font-weight: bold; }
-          .money { color: #10b981; font-weight: bold; }
-          .center { text-align: center; }
-        </style>
-      </head>
-      <body>
-        <table>
-          <thead>
-            <tr>
-              <th colspan="9" class="title">RELATÓRIO GERENCIAL DE CLIENTES - PODEROSA AGENDA</th>
-            </tr>
-            <tr>
-              <th colspan="9" class="subtitle">Gerado em: ${new Date().toLocaleString('pt-BR')} | Total de Registros: ${clients.length}</th>
-            </tr>
-            <tr>
-              <th>ID Sistema</th>
-              <th>Nome Completo</th>
-              <th>Telefone de Contato</th>
-              <th>Correio Eletrônico (Email)</th>
-              <th>Data de Nascimento</th>
-              <th>Gênero</th>
-              <th class="center">Status de Fidelidade</th>
-              <th class="center">Frequência (Visitas)</th>
-              <th>Receita Gerada (R$)</th>
-            </tr>
-          </thead>
-          <tbody>
-    `
-
-    clients.forEach((c, index) => {
-      const isVip = c.is_vip ? '<span class="vip">★ Cliente VIP</span>' : 'Padrão'
-      const spent = (c.total_spent || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
-      tableHTML += `
-            <tr>
-              <td class="center">#${String(index + 1).padStart(4, '0')}</td>
-              <td style="font-weight: bold;">${c.name}</td>
-              <td>${c.phone ? formatPhone(c.phone) : '-'}</td>
-              <td>${c.email || '-'}</td>
-              <td>${c.birth_date ? new Date(c.birth_date).toLocaleDateString('pt-BR') : '-'}</td>
-              <td>${c.gender === 'M' ? 'Masculino' : c.gender === 'F' ? 'Feminino' : c.gender === 'O' ? 'Outro' : 'N/D'}</td>
-              <td class="center">${isVip}</td>
-              <td class="center" style="font-weight: bold; color: #3b82f6;">${c.total_visits || 0}</td>
-              <td class="money">${spent}</td>
-            </tr>
-      `
-    })
-
-    tableHTML += `
-          </tbody>
-        </table>
-      </body>
-      </html>
-    `
-
-    const blob = new Blob([tableHTML], { type: 'application/vnd.ms-excel' })
-    const link = document.createElement('a')
-    const url = URL.createObjectURL(blob)
-    link.setAttribute('href', url)
-    link.setAttribute('download', `Relatorio_Clientes_Poderosa_${new Date().getTime()}.xls`)
-    link.style.visibility = 'hidden'
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
-  }
-
-  const filteredClients = clients.filter(c => searchTerm === '' || c.name.toLowerCase().includes(searchTerm.toLowerCase()) || c.phone?.includes(searchTerm) || c.email?.toLowerCase().includes(searchTerm.toLowerCase()))
+  const filteredClients = clients.filter(c => searchTerm === '' || c.name.toLowerCase().includes(searchTerm.toLowerCase()) || c.phone?.includes(searchTerm) || c.email?.toLowerCase().includes(searchTerm.toLowerCase()) || c.address_city?.toLowerCase().includes(searchTerm.toLowerCase()))
 
   const [currentSlide, setCurrentSlide] = useState(0)
 
@@ -442,6 +365,16 @@ export default function ClientesPage() {
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
             <input type="text" placeholder="Buscar cliente..." value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} className="pl-10 pr-4 py-2.5 bg-white dark:bg-[#1a2332] border border-slate-200 dark:border-white/10 rounded-xl text-slate-900 dark:text-white placeholder-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 w-48 shadow-sm transition-all" />
           </div>
+          {canExportClients && (
+            <button
+              type="button"
+              onClick={() => setShowExportModal(true)}
+              className="flex items-center gap-2 px-3.5 py-2.5 bg-white dark:bg-[#1a2332] border border-slate-200 dark:border-white/10 text-slate-700 dark:text-gray-200 hover:border-primary-400 hover:text-primary-600 dark:hover:text-white font-medium text-sm rounded-xl shadow-sm transition-all"
+            >
+              <Download className="w-4 h-4" />
+              <span className="hidden md:inline">Exportar</span>
+            </button>
+          )}
           <button onClick={() => setShowCreateDrawer(true)} className="flex items-center gap-2 px-4 py-2.5 bg-primary-500 hover:bg-primary-600 text-white font-medium text-sm rounded-xl shadow-md transition-all">
             <Plus className="w-4 h-4" /><span className="hidden sm:inline">Novo</span>
           </button>
@@ -502,7 +435,26 @@ export default function ClientesPage() {
                   </div>
 
                   <div className="flex gap-2 mt-6">
-                    <button onClick={exportToExcel} className="flex-1 py-2 bg-white text-primary-600 font-bold text-xs rounded-lg shadow-sm hover:bg-slate-50 transition-colors">Gerar Relatório Excel</button>
+                    {canExportClients ? (
+                      <button
+                        type="button"
+                        onClick={() => setShowExportModal(true)}
+                        className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-white text-primary-600 font-bold text-xs rounded-lg shadow-sm hover:bg-slate-50 transition-colors"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        Exportar PDF / Excel
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled
+                        title="Exportação disponível apenas para proprietário, administrador ou gerente"
+                        className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-white/20 text-white/80 font-semibold text-xs rounded-lg cursor-not-allowed"
+                      >
+                        <Lock className="w-3.5 h-3.5" />
+                        Exportação restrita
+                      </button>
+                    )}
                     <button onClick={() => setShowCreateDrawer(true)} className="flex-1 py-2 bg-black/20 text-white font-bold text-xs rounded-lg hover:bg-black/30 transition-colors backdrop-blur-sm">Adicionar</button>
                   </div>
                 </div>
@@ -867,7 +819,7 @@ export default function ClientesPage() {
                   </div>
                   {selectedClient.phone && <div className="flex items-center gap-4 p-4 bg-slate-50 dark:bg-[#1a2332] border border-slate-100 dark:border-white/5 rounded-2xl"><div className="p-2 bg-white dark:bg-white/5 rounded-lg"><Phone className="w-5 h-5 text-primary-500" /></div><div><p className="text-xs font-bold uppercase text-slate-500">Telefone</p><p className="text-slate-900 dark:text-white font-medium">{formatPhone(selectedClient.phone)}</p></div></div>}
                   {selectedClient.email && <div className="flex items-center gap-4 p-4 bg-slate-50 dark:bg-[#1a2332] border border-slate-100 dark:border-white/5 rounded-2xl"><div className="p-2 bg-white dark:bg-white/5 rounded-lg"><Mail className="w-5 h-5 text-primary-500" /></div><div><p className="text-xs font-bold uppercase text-slate-500">Email</p><p className="text-slate-900 dark:text-white font-medium">{selectedClient.email}</p></div></div>}
-                  {selectedClient.birth_date && <div className="flex items-center gap-4 p-4 bg-slate-50 dark:bg-[#1a2332] border border-slate-100 dark:border-white/5 rounded-2xl"><div className="p-2 bg-white dark:bg-white/5 rounded-lg"><Calendar className="w-5 h-5 text-primary-500" /></div><div><p className="text-xs font-bold uppercase text-slate-500">Nascimento</p><p className="text-slate-900 dark:text-white font-medium">{new Date(selectedClient.birth_date).toLocaleDateString('pt-BR')}</p></div></div>}
+                  {selectedClient.birth_date && <div className="flex items-center gap-4 p-4 bg-slate-50 dark:bg-[#1a2332] border border-slate-100 dark:border-white/5 rounded-2xl"><div className="p-2 bg-white dark:bg-white/5 rounded-lg"><Calendar className="w-5 h-5 text-primary-500" /></div><div><p className="text-xs font-bold uppercase text-slate-500">Nascimento</p><p className="text-slate-900 dark:text-white font-medium">{formatLocalDateBR(selectedClient.birth_date)}</p></div></div>}
 
                   {selectedClient.notes && <div className="p-5 bg-amber-50 dark:bg-amber-500/10 border border-amber-100 dark:border-amber-500/20 rounded-2xl"><p className="text-xs font-bold uppercase text-amber-600 dark:text-amber-500 mb-2 flex items-center gap-2"><AlertCircle className="w-4 h-4" /> Observações</p><p className="text-amber-900 dark:text-amber-200 text-sm leading-relaxed">{selectedClient.notes}</p></div>}
                 </div>
@@ -986,6 +938,27 @@ export default function ClientesPage() {
           )}
         </AnimatePresence>,
         document.body
+      )}
+      {canExportClients && (
+        <ExportClientsModal
+          isOpen={showExportModal}
+          onClose={() => setShowExportModal(false)}
+          searchTerm={searchTerm}
+          counts={{
+            all: normalizedClients.length,
+            filtered: filteredExportCount,
+            vip: vipExportCount,
+            churnRisk: churnExportCount,
+          }}
+          onSuccess={(msg) => {
+            setMessage({ type: 'success', text: msg })
+            setTimeout(() => setMessage(null), 4000)
+          }}
+          onError={(msg) => {
+            setMessage({ type: 'error', text: msg })
+            setTimeout(() => setMessage(null), 5000)
+          }}
+        />
       )}
     </div>
   )

@@ -165,6 +165,9 @@ if (supabaseUrl) {
 
 const nextConfig = {
   reactStrictMode: true,
+  experimental: {
+    serverComponentsExternalPackages: ['pdfkit', 'exceljs'],
+  },
 
   // Imagens permitidas (remotePatterns substitui domains depreciado)
   images: {

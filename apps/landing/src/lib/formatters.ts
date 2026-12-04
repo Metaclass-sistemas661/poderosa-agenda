@@ -19,9 +19,51 @@ export function formatDate(
   }
 ): string {
   if (!dateStr) return '-'
+  if (typeof dateStr === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateStr.trim())) {
+    const [year, month, day] = dateStr.trim().split('-').map(Number)
+    return new Date(year, month - 1, day).toLocaleDateString('pt-BR', options)
+  }
   const parsed = dateStr instanceof Date ? dateStr : new Date(dateStr)
   if (Number.isNaN(parsed.getTime())) return '-'
   return parsed.toLocaleDateString('pt-BR', options)
+}
+
+/**
+ * Formata datas YYYY-MM-DD ou ISO em DD/MM/AAAA evitando deslocamento de -1 dia no fuso do Brasil.
+ */
+export function formatLocalDateBR(dateStr: string | Date | null | undefined): string {
+  if (!dateStr) return '-'
+  if (typeof dateStr === 'string') {
+    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr.trim())
+    if (match && !dateStr.includes('T')) {
+      return `${match[3]}/${match[2]}/${match[1]}`
+    }
+  }
+  const parsed = dateStr instanceof Date ? dateStr : new Date(dateStr)
+  if (Number.isNaN(parsed.getTime())) return '-'
+  return new Intl.DateTimeFormat('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    timeZone: 'America/Sao_Paulo',
+  }).format(parsed)
+}
+
+/**
+ * Formata data e hora no fuso oficial de Brasília (America/Sao_Paulo).
+ */
+export function formatDateTimeBRT(date: Date | string = new Date()): string {
+  const parsed = date instanceof Date ? date : new Date(date)
+  if (Number.isNaN(parsed.getTime())) return '-'
+  const formatted = new Intl.DateTimeFormat('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: 'America/Sao_Paulo',
+  }).format(parsed)
+  return `${formatted} (BRT)`
 }
 
 /**
@@ -50,6 +92,16 @@ export function formatCPF(value: string | null | undefined): string {
   if (digits.length <= 6) return `${digits.slice(0, 3)}.${digits.slice(3)}`
   if (digits.length <= 9) return `${digits.slice(0, 3)}.${digits.slice(3, 6)}.${digits.slice(6)}`
   return `${digits.slice(0, 3)}.${digits.slice(3, 6)}.${digits.slice(6, 9)}-${digits.slice(9)}`
+}
+
+/**
+ * Mascara CPF para conformidade LGPD: ***.456.789-**
+ */
+export function maskCPF(value: string | null | undefined): string {
+  if (!value) return '-'
+  const digits = value.replace(/\D/g, '')
+  if (digits.length !== 11) return formatCPF(value) || '-'
+  return `***.${digits.slice(3, 6)}.${digits.slice(6, 9)}-**`
 }
 
 export function formatCNPJ(value: string | null | undefined): string {
