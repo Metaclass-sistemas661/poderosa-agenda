@@ -23,6 +23,12 @@ ALTER TABLE public.salons
     ADD COLUMN IF NOT EXISTS subscription_status TEXT,
     ADD COLUMN IF NOT EXISTS subscription_grace_until TIMESTAMPTZ;
 
+-- 1b. Garante colunas de rastreio de onboarding em public.access_requests
+--     (usadas por provisioning.ts e provision_tenant antes de criar índice)
+ALTER TABLE public.access_requests
+    ADD COLUMN IF NOT EXISTS payment_reference TEXT,
+    ADD COLUMN IF NOT EXISTS onboarding_stage TEXT;
+
 -- Constraint idempotente para subscription_status
 DO $$
 BEGIN
@@ -172,6 +178,7 @@ BEGIN
 
     UPDATE public.access_requests SET
         status                = 'approved',
+        onboarding_stage      = 'completed',
         provisioned_salon_id  = v_salon_id,
         provisioned_user_id   = p_auth_user_id,
         provisioning_error    = NULL,
@@ -220,5 +227,25 @@ $$;
 
 REVOKE ALL ON FUNCTION public.provision_tenant(UUID, UUID, UUID, JSONB) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.provision_tenant(UUID, UUID, UUID, JSONB) TO service_role;
+
+-- 4. Vínculo idempotente das assinaturas ativas criadas retroativamente no Asaas
+UPDATE public.salons
+SET
+    asaas_customer_id = COALESCE(asaas_customer_id, 'cus_000209692011'),
+    asaas_subscription_id = COALESCE(asaas_subscription_id, 'sub_llml8rrr711xdc1n'),
+    subscription_status = COALESCE(subscription_status, 'active'),
+    updated_at = NOW()
+WHERE id = 'aedb44dd-8071-489f-b685-f4d2844cba9a';
+
+UPDATE public.salons
+SET
+    asaas_customer_id = COALESCE(asaas_customer_id, 'cus_000205401211'),
+    asaas_subscription_id = COALESCE(asaas_subscription_id, 'sub_8mqzfakw98ybbsh9'),
+    subscription_status = COALESCE(subscription_status, 'active'),
+    updated_at = NOW()
+WHERE id = '72c81fea-9f99-44bb-9941-709e7af3bc11';
+
+-- 5. Recarrega o schema cache do PostgREST imediatamente após alterar colunas
+NOTIFY pgrst, 'reload schema';
 
 COMMIT;
