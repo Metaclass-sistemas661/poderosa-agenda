@@ -2,6 +2,7 @@ import { z } from 'zod'
 
 export type SubscriptionPlanType = 'monthly' | 'annual'
 export type SubscriptionCycle = 'MONTHLY' | 'YEARLY'
+export type CheckoutBillingType = 'PIX' | 'CREDIT_CARD'
 
 export const PLAN_PRICING = {
   monthly: {
@@ -199,4 +200,46 @@ export function buildWebhookIdempotencyKey(event: string, entityId: string): str
 export function parseAsaasWebhookPayload(raw: unknown): AsaasWebhookPayload | null {
   const parsed = asaasWebhookPayloadSchema.safeParse(raw)
   return parsed.success ? parsed.data : null
+}
+
+/**
+ * Extrai IDs individuais de links de pagamento armazenados (separados por vírgula).
+ */
+export function parsePaymentReferenceIds(raw: string | null | undefined): string[] {
+  if (!raw) return []
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const part of raw.split(',')) {
+    const trimmed = part.trim()
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed)
+      result.push(trimmed)
+    }
+  }
+  return result
+}
+
+/**
+ * Retorna os IDs de links irmãos não utilizados quando um dos links (Pix ou Cartão) é pago.
+ */
+export function getUnusedSiblingPaymentLinkIds(
+  rawPaymentReference: string | null | undefined,
+  paidPaymentLinkId: string | null | undefined
+): string[] {
+  const paidId = paidPaymentLinkId?.trim()
+  if (!paidId) return []
+  return parsePaymentReferenceIds(rawPaymentReference).filter((id) => id !== paidId)
+}
+
+/**
+ * Identifica erro de coluna ainda inexistente tanto no PostgreSQL direto (42703)
+ * quanto no cache REST do PostgREST (PGRST204), protegendo rollouts antes de migrations SQL.
+ */
+export function isMissingDatabaseColumnError(
+  err: { code?: string; message?: string } | null | undefined
+): boolean {
+  if (!err) return false
+  if (err.code === '42703' || err.code === 'PGRST204') return true
+  const msg = err.message ?? ''
+  return msg.includes('does not exist') || msg.includes('schema cache')
 }

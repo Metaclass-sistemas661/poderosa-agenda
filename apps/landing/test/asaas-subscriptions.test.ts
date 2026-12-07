@@ -6,9 +6,12 @@ import {
   computeNextPlanExpiration,
   computeOverdueGraceUntil,
   getPlanMinimumPrice,
+  getUnusedSiblingPaymentLinkIds,
+  isMissingDatabaseColumnError,
   isSubscriptionGraceExpired,
   normalizeAsaasAccessToken,
   parseAsaasWebhookPayload,
+  parsePaymentReferenceIds,
   PLAN_PRICING,
   resolvePlanType,
 } from '../src/lib/subscriptions/asaas-lifecycle'
@@ -21,7 +24,7 @@ test('normalizeAsaasAccessToken trims quotes and enforces $ prefix', () => {
   assert.equal(normalizeAsaasAccessToken(undefined), '')
 })
 
-test('AsaasGateway.createCheckoutLink generates RECURRENT paymentLink for monthly and annual cycles', async () => {
+test('AsaasGateway.createCheckoutLink generates RECURRENT paymentLinks restricted to PIX or CREDIT_CARD (no boleto)', async () => {
   const capturedCalls: Array<{ url: string; body: Record<string, unknown>; token: string }> = []
   const originalFetch = globalThis.fetch
 
@@ -35,6 +38,7 @@ test('AsaasGateway.createCheckoutLink generates RECURRENT paymentLink for monthl
       JSON.stringify({
         id: `link_${capturedCalls.length}`,
         url: `https://www.asaas.com/c/link_${capturedCalls.length}`,
+        billingType: body.billingType,
         chargeType: body.chargeType,
         subscriptionCycle: body.subscriptionCycle,
       }),
@@ -46,42 +50,70 @@ test('AsaasGateway.createCheckoutLink generates RECURRENT paymentLink for monthl
     const gateway = new AsaasGateway()
     gateway.initialize('aact_prod_mocktoken')
 
-    const monthly = await gateway.createCheckoutLink({
+    const monthlyCard = await gateway.createCheckoutLink({
       title: PLAN_PRICING.monthly.title,
       amount: PLAN_PRICING.monthly.amount,
       referenceId: 'req-monthly-1',
       customerEmail: 'salao@exemplo.com',
       customerName: 'Salão Exemplo',
       isAnnual: false,
+      billingType: 'CREDIT_CARD',
     })
 
-    const annual = await gateway.createCheckoutLink({
+    const annualPix = await gateway.createCheckoutLink({
       title: PLAN_PRICING.annual.title,
       amount: PLAN_PRICING.annual.amount,
       referenceId: 'req-annual-1',
       customerEmail: 'anual@exemplo.com',
       customerName: 'Salão Anual',
       isAnnual: true,
+      billingType: 'PIX',
     })
 
-    assert.equal(monthly.id, 'link_1')
-    assert.equal(monthly.chargeType, 'RECURRENT')
-    assert.equal(monthly.subscriptionCycle, 'MONTHLY')
+    assert.equal(monthlyCard.id, 'link_1')
+    assert.equal(monthlyCard.billingType, 'CREDIT_CARD')
+    assert.equal(monthlyCard.chargeType, 'RECURRENT')
+    assert.equal(monthlyCard.subscriptionCycle, 'MONTHLY')
     assert.equal(capturedCalls[0].token, '$aact_prod_mocktoken')
     assert.equal(capturedCalls[0].body.chargeType, 'RECURRENT')
     assert.equal(capturedCalls[0].body.subscriptionCycle, 'MONTHLY')
-    assert.equal(capturedCalls[0].body.billingType, 'UNDEFINED')
+    assert.equal(capturedCalls[0].body.billingType, 'CREDIT_CARD')
+    assert.equal(capturedCalls[0].body.dueDateLimitDays, undefined)
     assert.equal(capturedCalls[0].body.externalReference, 'req-monthly-1')
     assert.equal(capturedCalls[0].body.notificationEnabled, true)
 
-    assert.equal(annual.id, 'link_2')
-    assert.equal(annual.subscriptionCycle, 'YEARLY')
+    assert.equal(annualPix.id, 'link_2')
+    assert.equal(annualPix.billingType, 'PIX')
+    assert.equal(annualPix.subscriptionCycle, 'YEARLY')
     assert.equal(capturedCalls[1].body.chargeType, 'RECURRENT')
     assert.equal(capturedCalls[1].body.subscriptionCycle, 'YEARLY')
+    assert.equal(capturedCalls[1].body.billingType, 'PIX')
+    assert.equal(capturedCalls[1].body.dueDateLimitDays, 3)
     assert.equal(capturedCalls[1].body.value, 478.8)
   } finally {
     globalThis.fetch = originalFetch
   }
+})
+
+test('isMissingDatabaseColumnError detects PostgreSQL 42703 and PostgREST PGRST204 safely', () => {
+  assert.equal(isMissingDatabaseColumnError({ code: '42703', message: 'column does not exist' }), true)
+  assert.equal(
+    isMissingDatabaseColumnError({
+      code: 'PGRST204',
+      message: "Could not find the 'asaas_customer_id' column of 'salons' in the schema cache",
+    }),
+    true
+  )
+  assert.equal(isMissingDatabaseColumnError({ code: '23505', message: 'duplicate key' }), false)
+  assert.equal(isMissingDatabaseColumnError(null), false)
+})
+
+test('parsePaymentReferenceIds and getUnusedSiblingPaymentLinkIds isolate dual checkout links safely', () => {
+  assert.deepEqual(parsePaymentReferenceIds('link_card, link_pix , link_card'), ['link_card', 'link_pix'])
+  assert.deepEqual(parsePaymentReferenceIds(null), [])
+  assert.deepEqual(getUnusedSiblingPaymentLinkIds('link_card,link_pix', 'link_pix'), ['link_card'])
+  assert.deepEqual(getUnusedSiblingPaymentLinkIds('link_card,link_pix', 'link_card'), ['link_pix'])
+  assert.deepEqual(getUnusedSiblingPaymentLinkIds('link_only', 'link_only'), [])
 })
 
 test('parseAsaasWebhookPayload tolerates null subscription and supports SUBSCRIPTION_* events', () => {

@@ -11,6 +11,7 @@ import {
   EmailHeader,
   EmailFooter,
   PrimaryButton,
+  SecondaryButton,
   Heading,
   Paragraph,
   InfoBox,
@@ -19,7 +20,9 @@ import {
 
 interface ApprovalPaymentEmailProps {
   salonName: string
-  paymentLink: string
+  paymentLink?: string
+  creditCardPaymentLink?: string
+  pixPaymentLink?: string
   planPrice: string
   isAnnual?: boolean
 }
@@ -27,9 +30,14 @@ interface ApprovalPaymentEmailProps {
 export const ApprovalPaymentEmail = ({
   salonName = 'Estabelecimento',
   paymentLink = 'https://poderosaagenda.com.br',
-  planPrice = '59,90',
+  creditCardPaymentLink,
+  pixPaymentLink,
+  planPrice = '49,90',
   isAnnual = false,
 }: ApprovalPaymentEmailProps) => {
+  const cardUrl = creditCardPaymentLink || (!pixPaymentLink ? paymentLink : undefined)
+  const pixUrl = pixPaymentLink
+
   return (
     <EmailWrapper preview={`Sua conta corporativa na Poderosa Agenda foi aprovada - ${salonName}`}>
       <EmailHeader />
@@ -48,9 +56,9 @@ export const ApprovalPaymentEmail = ({
       </Paragraph>
 
       <Paragraph>
-        Para efetivar sua assinatura e liberar o acesso imediato ao painel de
-        gestão, por favor, conclua o pagamento da mensalidade correspondente ao
-        plano selecionado.
+        Para efetivar sua assinatura recorrente e liberar o acesso imediato ao painel de
+        gestão, conclua o pagamento do {isAnnual ? 'plano anual' : 'plano mensal'} escolhendo{' '}
+        <strong>Cartão de Crédito</strong> ou <strong>Pix</strong> abaixo (sem boleto):
       </Paragraph>
 
       {/* Pricing Card */}
@@ -106,20 +114,29 @@ export const ApprovalPaymentEmail = ({
                 margin: '2px 0 0',
               }}
             >
-              {isAnnual ? '/ano (renovação automática)' : '/mês (renovação automática)'}
+              {isAnnual
+                ? '/ano (cobrança única anual — próxima em 12 meses)'
+                : '/mês (renovação automática mensal)'}
             </Text>
           </Column>
         </Row>
       </Section>
 
-      <PrimaryButton href={paymentLink}>
-        Efetuar Pagamento e Ativar Conta
-      </PrimaryButton>
+      {cardUrl && (
+        <PrimaryButton href={cardUrl}>
+          {pixUrl ? 'Assinar com Cartão de Crédito' : 'Efetuar Pagamento e Ativar Conta'}
+        </PrimaryButton>
+      )}
+
+      {pixUrl && (
+        <SecondaryButton href={pixUrl}>
+          {cardUrl ? 'Assinar com Pix Recorrente' : 'Assinar com Pix e Ativar Conta'}
+        </SecondaryButton>
+      )}
 
       <InfoBox variant="info">
-        O pagamento é processado em ambiente 100% seguro. O acesso ao seu painel
-        administrativo será liberado automaticamente após a confirmação pela
-        instituição financeira.
+        Pagamento processado em ambiente 100% seguro via Asaas (apenas Cartão de Crédito ou Pix — sem emissão de boleto).
+        O acesso administrativo será liberado automaticamente após a confirmação.
       </InfoBox>
 
       <Paragraph muted>

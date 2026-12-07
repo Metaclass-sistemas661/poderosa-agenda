@@ -81,38 +81,62 @@ export async function approveAndProvisionSalon(requestId: string): Promise<Provi
         const asaasToken = normalizeAsaasAccessToken(process.env.ASAAS_ACCESS_TOKEN)
         const paymentGateway = createPaymentGateway('asaas', asaasToken)
 
-        let paymentLink = ''
+        let creditCardPaymentLink = ''
+        let pixPaymentLink = ''
         let paymentLinkId: string | null = null
 
         const isAnnualPlan = request.plan_type === 'annual'
         const finalPrice = isAnnualPlan ? ANNUAL_PLAN_PRICE : DEFAULT_PLAN_PRICE
         const finalTitle = isAnnualPlan ? PLAN_PRICING.annual.title : DEFAULT_PLAN_TITLE
 
+        const baseRequest = {
+            title: finalTitle,
+            amount: finalPrice,
+            referenceId: parsedId.data,
+            customerEmail: request.email,
+            customerName: request.owner_name,
+            isAnnual: isAnnualPlan
+        }
+
         if (paymentGateway.createCheckoutLink) {
-            const linkResult = await paymentGateway.createCheckoutLink({
-                title: finalTitle,
-                amount: finalPrice,
-                referenceId: parsedId.data,
-                customerEmail: request.email,
-                customerName: request.owner_name,
-                isAnnual: isAnnualPlan
-            })
-            paymentLink = linkResult.url
-            paymentLinkId = linkResult.id
+            const [cardAttempt, pixAttempt] = await Promise.allSettled([
+                paymentGateway.createCheckoutLink({ ...baseRequest, billingType: 'CREDIT_CARD' }),
+                paymentGateway.createCheckoutLink({ ...baseRequest, billingType: 'PIX' }),
+            ])
+
+            if (cardAttempt.status === 'fulfilled' && pixAttempt.status === 'fulfilled') {
+                creditCardPaymentLink = cardAttempt.value.url
+                pixPaymentLink = pixAttempt.value.url
+                paymentLinkId = `${cardAttempt.value.id},${pixAttempt.value.id}`
+            } else {
+                // Reverte eventual link parcial para não deixar links órfãos em caso de falha
+                const partialId =
+                    cardAttempt.status === 'fulfilled'
+                        ? cardAttempt.value.id
+                        : pixAttempt.status === 'fulfilled'
+                            ? pixAttempt.value.id
+                            : null
+                if (partialId && 'deactivatePaymentLink' in paymentGateway && typeof paymentGateway.deactivatePaymentLink === 'function') {
+                    await paymentGateway.deactivatePaymentLink(partialId).catch(() => undefined)
+                }
+                const firstError =
+                    cardAttempt.status === 'rejected'
+                        ? cardAttempt.reason
+                        : pixAttempt.status === 'rejected'
+                            ? pixAttempt.reason
+                            : new Error('Falha ao criar links de checkout')
+                throw firstError
+            }
         } else if (paymentGateway.createCheckoutPreference) {
-            paymentLink = await paymentGateway.createCheckoutPreference({
-                title: finalTitle,
-                amount: finalPrice,
-                referenceId: parsedId.data,
-                customerEmail: request.email,
-                customerName: request.owner_name,
-                isAnnual: isAnnualPlan
+            creditCardPaymentLink = await paymentGateway.createCheckoutPreference({
+                ...baseRequest,
+                billingType: 'CREDIT_CARD'
             })
         } else {
             throw new Error('Gateway Asaas não suporta links de checkout')
         }
 
-        if (!paymentLink) {
+        if (!creditCardPaymentLink && !pixPaymentLink) {
             log.error('[PROVISIONING] Failed to generate Asaas link', undefined, { requestId: parsedId.data })
             return { success: false, error: 'Falha ao gerar link de pagamento no Asaas.' }
         }
@@ -149,7 +173,9 @@ export async function approveAndProvisionSalon(requestId: string): Promise<Provi
         try {
             const emailHtml = await render(ApprovalPaymentEmail({
                 salonName: request.salon_name,
-                paymentLink: paymentLink,
+                paymentLink: creditCardPaymentLink || pixPaymentLink,
+                creditCardPaymentLink: creditCardPaymentLink || undefined,
+                pixPaymentLink: pixPaymentLink || undefined,
                 planPrice: finalPrice.toFixed(2).replace('.', ','),
                 isAnnual: isAnnualPlan
             }));

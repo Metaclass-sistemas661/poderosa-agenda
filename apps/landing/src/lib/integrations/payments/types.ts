@@ -1,3 +1,5 @@
+import type { CheckoutBillingType } from '../../subscriptions/asaas-lifecycle'
+
 export interface PixChargeRequest {
   amount: number
   description: string
@@ -22,11 +24,13 @@ export interface CheckoutPreferenceRequest {
   customerEmail: string
   customerName: string
   isAnnual?: boolean
+  billingType?: CheckoutBillingType
 }
 
 export interface CheckoutLinkResult {
   id: string
   url: string
+  billingType: CheckoutBillingType
   chargeType: 'RECURRENT' | 'DETACHED'
   subscriptionCycle: 'MONTHLY' | 'YEARLY' | null
 }

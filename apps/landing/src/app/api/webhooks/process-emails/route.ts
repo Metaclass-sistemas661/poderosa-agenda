@@ -3,7 +3,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { resend, EMAIL_FROM } from '@/lib/resend'
 import { safeEqual } from '@/lib/security/crypto'
 import { log } from '@/lib/observability/logger'
-import { OVERDUE_GRACE_DAYS } from '@/lib/subscriptions/asaas-lifecycle'
+import { isMissingDatabaseColumnError, OVERDUE_GRACE_DAYS } from '@/lib/subscriptions/asaas-lifecycle'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -35,7 +35,7 @@ async function enforceExpiredSubscriptionGrace(
 
     if (error) {
       // Silencioso caso a Migration 30 ainda não tenha sido aplicada
-      if (error.code !== '42703') {
+      if (!isMissingDatabaseColumnError(error)) {
         log.warn('[CRON] Failed to query overdue salons', { code: error.code, message: error.message })
       }
       return 0

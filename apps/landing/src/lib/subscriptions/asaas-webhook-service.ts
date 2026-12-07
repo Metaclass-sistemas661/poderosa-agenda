@@ -15,10 +15,13 @@ import {
   computeNextPlanExpiration,
   computeOverdueGraceUntil,
   getPlanMinimumPrice,
+  getUnusedSiblingPaymentLinkIds,
+  isMissingDatabaseColumnError,
   normalizeAsaasAccessToken,
   OVERDUE_EVENTS,
   PAID_EVENTS,
   PAID_STATUSES,
+  parsePaymentReferenceIds,
   resolvePlanType,
   type AsaasWebhookPayload,
 } from './asaas-lifecycle'
@@ -29,6 +32,7 @@ type AccessRequestRow = Database['public']['Tables']['access_requests']['Row']
 
 const PROVISIONABLE = new Set(['pending', 'awaiting_payment', 'payment_confirmed', 'provisioning', 'failed'])
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+const SAFE_ASAAS_ID_REGEX = /^[a-zA-Z0-9-]{4,64}$/
 
 const MIGRATION_30_OPTIONAL_COLUMNS = [
   'asaas_customer_id',
@@ -57,11 +61,6 @@ function generateTemporaryPassword(length = 14): string {
   return chars.join('')
 }
 
-function isUndefinedColumnError(err: { code?: string; message?: string } | null | undefined): boolean {
-  if (!err) return false
-  return err.code === '42703' || Boolean(err.message?.includes('does not exist'))
-}
-
 /**
  * Atualiza public.salons com fallback seguro para colunas opcionais da Migration 30
  * (garante compatibilidade sem erro caso o código seja implantado antes do SQL).
@@ -75,7 +74,7 @@ async function safeUpdateSalon(
   const { error } = await admin.from('salons').update(fullPatch).eq('id', salonId)
   if (!error) return
 
-  if (!isUndefinedColumnError(error)) {
+  if (!isMissingDatabaseColumnError(error)) {
     throw error
   }
 
@@ -90,7 +89,7 @@ async function safeUpdateSalon(
     .update(fallbackPatch as Database['public']['Tables']['salons']['Update'])
     .eq('id', salonId)
 
-  if (retryErr && !isUndefinedColumnError(retryErr)) {
+  if (retryErr && !isMissingDatabaseColumnError(retryErr)) {
     throw retryErr
   }
 }
@@ -108,7 +107,7 @@ async function safeFindSalonByColumn(
     .maybeSingle()
 
   if (error) {
-    if (isUndefinedColumnError(error)) return null
+    if (isMissingDatabaseColumnError(error)) return null
     throw error
   }
   return (data as SalonRow | null) ?? null
@@ -234,15 +233,23 @@ async function resolveTenantContextForAsaas(
 
   // 2. Tentar por paymentLink salvo em access_requests.payment_reference ou salons.asaas_payment_link_id
   if (!salon && refs.paymentLinkId) {
-    const { data: reqByLink } = await admin
-      .from('access_requests')
-      .select('*')
-      .eq('payment_reference', refs.paymentLinkId)
-      .maybeSingle()
+    const safeLinkId = SAFE_ASAAS_ID_REGEX.test(refs.paymentLinkId) ? refs.paymentLinkId : null
+    if (safeLinkId) {
+      const { data: candidates } = await admin
+        .from('access_requests')
+        .select('*')
+        .or(`payment_reference.eq.${safeLinkId},payment_reference.ilike.%${safeLinkId}%`)
+        .limit(5)
 
-    if (reqByLink) {
-      accessRequest = reqByLink
-    } else {
+      const matched = (candidates ?? []).find((row) =>
+        parsePaymentReferenceIds(row.payment_reference).includes(safeLinkId)
+      )
+      if (matched) {
+        accessRequest = matched
+      }
+    }
+
+    if (!accessRequest) {
       salon = await safeFindSalonByColumn(admin, 'asaas_payment_link_id', refs.paymentLinkId)
     }
 
@@ -776,6 +783,20 @@ export async function processAsaasWebhookEvent(params: {
       asaas_customer_id: verifiedPayment.customer,
       asaas_subscription_id: verifiedPayment.subscription,
       asaas_payment_link_id: verifiedPayment.paymentLink ?? accessRequest.payment_reference,
+    })
+  }
+
+  // Desativa o link irmão não utilizado (Pix ou Cartão) para impedir pagamento duplicado acidental
+  const siblingLinkIds = getUnusedSiblingPaymentLinkIds(
+    accessRequest.payment_reference,
+    verifiedPayment.paymentLink
+  )
+  for (const siblingId of siblingLinkIds) {
+    await asaas.deactivatePaymentLink(siblingId).catch((err) => {
+      log.warn('[WEBHOOK_ASAAS] Failed to deactivate sibling payment link', {
+        siblingId,
+        error: err instanceof Error ? err.message : String(err),
+      })
     })
   }
 

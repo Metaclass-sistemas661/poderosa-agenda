@@ -121,8 +121,16 @@ export function Pricing({ id = 'planos' }: { id?: string }) {
                   <span className="text-3xl font-medium opacity-80">R$</span>
                   <span className="text-6xl font-black tracking-tight">{currentPrice.toFixed(2).replace('.', ',')}</span>
                 </div>
-                <div className="text-white/80 text-sm font-medium h-6">
-                  {isAnnual ? 'cobrado anualmente' : '/mês'}
+                <div className="text-white/85 text-sm font-medium min-h-6">
+                  {isAnnual ? (
+                    <span>
+                      /mês <span className="block text-xs text-white/75 mt-0.5">R$ 478,80 cobrado 1x ao ano • Pix ou Cartão</span>
+                    </span>
+                  ) : (
+                    <span>
+                      /mês <span className="block text-xs text-white/75 mt-0.5">Renovação mensal • Pix ou Cartão</span>
+                    </span>
+                  )}
                 </div>
               </div>
 

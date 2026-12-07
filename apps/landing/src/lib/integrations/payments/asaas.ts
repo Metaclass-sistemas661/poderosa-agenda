@@ -2,6 +2,7 @@ import { log } from '../../observability/logger'
 import {
   getAsaasApiBaseUrl,
   normalizeAsaasAccessToken,
+  type CheckoutBillingType,
   type SubscriptionCycle,
 } from '../../subscriptions/asaas-lifecycle'
 import type {
@@ -204,33 +205,39 @@ export class AsaasGateway implements PaymentGateway {
 
   /**
    * Gera um Link de Pagamento recorrente (Assinatura Mensal ou Anual no Asaas).
-   * Permite Pix, Boleto ou Cartão de Crédito e cria automaticamente a assinatura no Asaas
-   * quando o responsável conclui a contratação na página hospedada.
+   * Aceita exclusivamente PIX ou CARTÃO DE CRÉDITO (opção de boleto desabilitada).
    */
   async createCheckoutLink(request: CheckoutPreferenceRequest): Promise<CheckoutLinkResult> {
     if (!this.apiKey) throw new Error('Asaas is not initialized')
 
     const subscriptionCycle: SubscriptionCycle = request.isAnnual ? 'YEARLY' : 'MONTHLY'
+    const billingType: CheckoutBillingType = request.billingType ?? 'CREDIT_CARD'
 
     try {
+      const payload: Record<string, unknown> = {
+        name: request.title,
+        description: `${request.title} — Assinatura recorrente sem fidelidade`,
+        billingType,
+        chargeType: 'RECURRENT',
+        subscriptionCycle,
+        value: request.amount,
+        notificationEnabled: true,
+        externalReference: request.referenceId,
+      }
+
+      if (billingType === 'PIX') {
+        payload.dueDateLimitDays = 3
+      }
+
       const data = await this.requestJson<{
         id: string
         url: string
+        billingType?: string
         chargeType?: string
         subscriptionCycle?: string | null
       }>('/paymentLinks', {
         method: 'POST',
-        body: JSON.stringify({
-          name: request.title,
-          description: `${request.title} — Assinatura recorrente sem fidelidade`,
-          billingType: 'UNDEFINED',
-          chargeType: 'RECURRENT',
-          subscriptionCycle,
-          value: request.amount,
-          dueDateLimitDays: 3,
-          notificationEnabled: true,
-          externalReference: request.referenceId,
-        }),
+        body: JSON.stringify(payload),
       })
 
       if (!data?.id || !data?.url) {
@@ -239,6 +246,7 @@ export class AsaasGateway implements PaymentGateway {
 
       log.info('Asaas Recurrent Payment Link created', {
         linkId: data.id,
+        billingType,
         chargeType: data.chargeType || 'RECURRENT',
         subscriptionCycle: data.subscriptionCycle || subscriptionCycle,
       })
@@ -246,6 +254,7 @@ export class AsaasGateway implements PaymentGateway {
       return {
         id: data.id,
         url: data.url,
+        billingType,
         chargeType: 'RECURRENT',
         subscriptionCycle,
       }
@@ -255,6 +264,17 @@ export class AsaasGateway implements PaymentGateway {
     }
   }
 
+  /**
+   * Desativa um Link de Pagamento no Asaas (ex: link irmão após pagamento concluído em outro método).
+   */
+  async deactivatePaymentLink(linkId: string): Promise<void> {
+    if (!linkId) return
+    await this.requestJson(`/paymentLinks/${encodeURIComponent(linkId)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ active: false }),
+    })
+  }
+
   async createCheckoutPreference(request: CheckoutPreferenceRequest): Promise<string> {
     const result = await this.createCheckoutLink(request)
     return result.url
@@ -262,6 +282,7 @@ export class AsaasGateway implements PaymentGateway {
 
   /**
    * Cria uma assinatura recorrente direta (/v3/subscriptions) para um cliente já existente no Asaas.
+   * Restrito a PIX ou CARTÃO DE CRÉDITO (sem boleto).
    */
   async createSubscription(params: {
     customerId: string
@@ -270,13 +291,13 @@ export class AsaasGateway implements PaymentGateway {
     nextDueDate: string
     description: string
     externalReference: string
-    billingType?: 'UNDEFINED' | 'PIX' | 'BOLETO' | 'CREDIT_CARD'
+    billingType?: CheckoutBillingType
   }): Promise<AsaasSubscriptionDetails> {
     return this.requestJson<AsaasSubscriptionDetails>('/subscriptions', {
       method: 'POST',
       body: JSON.stringify({
         customer: params.customerId,
-        billingType: params.billingType ?? 'UNDEFINED',
+        billingType: params.billingType ?? 'PIX',
         value: params.value,
         nextDueDate: params.nextDueDate,
         cycle: params.cycle,
