@@ -25,6 +25,13 @@ export const PAID_EVENTS = new Set(['PAYMENT_RECEIVED', 'PAYMENT_CONFIRMED'])
 export const PAID_STATUSES = new Set(['RECEIVED', 'CONFIRMED', 'RECEIVED_IN_CASH'])
 export const OVERDUE_EVENTS = new Set(['PAYMENT_OVERDUE'])
 export const CANCELLATION_EVENTS = new Set(['SUBSCRIPTION_INACTIVATED', 'SUBSCRIPTION_DELETED'])
+export const ASAAS_WHATSAPP_NOTIFICATION_EVENTS = new Set([
+  'PAYMENT_CREATED',
+  'PAYMENT_UPDATED',
+  'PAYMENT_DUEDATE_WARNING',
+  'PAYMENT_RECEIVED',
+  'PAYMENT_OVERDUE',
+])
 
 const asaasPaymentObjectSchema = z.object({
   id: z.string().min(1),
@@ -242,4 +249,18 @@ export function isMissingDatabaseColumnError(
   if (err.code === '42703' || err.code === 'PGRST204') return true
   const msg = err.message ?? ''
   return msg.includes('does not exist') || msg.includes('schema cache')
+}
+
+/**
+ * Indica se o cancelamento recebido pertence a uma assinatura antiga já substituída
+ * por uma nova assinatura ativa (ex: troca de Pix para Cartão sem suspensão indevida).
+ */
+export function isSupersededSubscriptionEvent(
+  currentSubscriptionId: string | null | undefined,
+  incomingSubscriptionId: string | null | undefined
+): boolean {
+  const currentId = currentSubscriptionId?.trim()
+  const incomingId = incomingSubscriptionId?.trim()
+  if (!currentId || !incomingId) return false
+  return currentId !== incomingId
 }

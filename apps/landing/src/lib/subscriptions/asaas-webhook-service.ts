@@ -17,6 +17,7 @@ import {
   getPlanMinimumPrice,
   getUnusedSiblingPaymentLinkIds,
   isMissingDatabaseColumnError,
+  isSupersededSubscriptionEvent,
   normalizeAsaasAccessToken,
   OVERDUE_EVENTS,
   PAID_EVENTS,
@@ -412,6 +413,15 @@ export async function processAsaasWebhookEvent(params: {
       return { statusCode: 200, body: { received: true, status: 'subscription_active_at_source' } }
     }
 
+    if (isSupersededSubscriptionEvent(salon.asaas_subscription_id, verifiedSub.id)) {
+      await markWebhook(admin, idempotencyKey, {
+        status: 'processed',
+        processing_error: 'superseded_subscription_ignored',
+        processed_at: new Date().toISOString(),
+      })
+      return { statusCode: 200, body: { received: true, status: 'superseded_subscription_ignored' } }
+    }
+
     await safeUpdateSalon(admin, salon.id, {
       status: 'suspended',
       deactivation_reason: 'Assinatura cancelada ou inativada no Asaas',
@@ -620,6 +630,11 @@ export async function processAsaasWebhookEvent(params: {
   // ── Caso 1: Salão já existe -> RENOVAÇÃO RECORRENTE / REATIVAÇÃO ─────────
   if (salon) {
     const wasSuspended = salon.status === 'suspended'
+    const previousSubscriptionId = salon.asaas_subscription_id
+    const isSubscriptionSwitch = isSupersededSubscriptionEvent(
+      previousSubscriptionId,
+      verifiedPayment.subscription
+    )
     const nextExpiresAt = computeNextPlanExpiration(salon.plan_expires_at, planType)
 
     await safeUpdateSalon(admin, salon.id, {
@@ -632,6 +647,48 @@ export async function processAsaasWebhookEvent(params: {
       asaas_subscription_id: verifiedPayment.subscription ?? salon.asaas_subscription_id,
       asaas_payment_link_id: verifiedPayment.paymentLink ?? salon.asaas_payment_link_id,
     })
+
+    // Troca de método/assinatura (ex: migrou de Pix para Cartão): cancela a assinatura anterior após gravar a nova
+    if (isSubscriptionSwitch && previousSubscriptionId && verifiedPayment.subscription) {
+      await asaas.cancelSubscription(previousSubscriptionId).catch((err) => {
+        log.warn('[WEBHOOK_ASAAS] Failed to cancel superseded subscription', {
+          previousSubscriptionId,
+          newSubscriptionId: verifiedPayment.subscription,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      })
+
+      if (verifiedPayment.paymentLink) {
+        await asaas.deactivatePaymentLink(verifiedPayment.paymentLink).catch((err) => {
+          log.warn('[WEBHOOK_ASAAS] Failed to deactivate switch payment link', {
+            paymentLinkId: verifiedPayment.paymentLink,
+            error: err instanceof Error ? err.message : String(err),
+          })
+        })
+      }
+
+      await writeAuditEvent(admin, {
+        operation: 'SUBSCRIPTION_SWITCHED',
+        salonId: salon.id,
+        targetTable: 'salons',
+        targetId: salon.id,
+        metadata: {
+          previous_subscription_id: previousSubscriptionId,
+          new_subscription_id: verifiedPayment.subscription,
+          billing_type: verifiedPayment.billingType,
+          payment_id: verifiedPayment.id,
+        },
+      })
+    }
+
+    if (verifiedPayment.customer) {
+      await asaas.enableCustomerWhatsAppNotifications(verifiedPayment.customer).catch((err) => {
+        log.warn('[WEBHOOK_ASAAS] Non-blocking WhatsApp notification setup failure', {
+          customerId: verifiedPayment.customer,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      })
+    }
 
     await writeAuditEvent(admin, {
       operation: wasSuspended ? 'SUBSCRIPTION_REACTIVATED' : 'SUBSCRIPTION_RENEWED',
@@ -795,6 +852,16 @@ export async function processAsaasWebhookEvent(params: {
     await asaas.deactivatePaymentLink(siblingId).catch((err) => {
       log.warn('[WEBHOOK_ASAAS] Failed to deactivate sibling payment link', {
         siblingId,
+        error: err instanceof Error ? err.message : String(err),
+      })
+    })
+  }
+
+  // Garante notificações WhatsApp habilitadas para novos clientes no Asaas
+  if (verifiedPayment.customer) {
+    await asaas.enableCustomerWhatsAppNotifications(verifiedPayment.customer).catch((err) => {
+      log.warn('[WEBHOOK_ASAAS] Non-blocking WhatsApp notification setup failure', {
+        customerId: verifiedPayment.customer,
         error: err instanceof Error ? err.message : String(err),
       })
     })

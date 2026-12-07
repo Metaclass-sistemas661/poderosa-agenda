@@ -9,6 +9,7 @@ import {
   getUnusedSiblingPaymentLinkIds,
   isMissingDatabaseColumnError,
   isSubscriptionGraceExpired,
+  isSupersededSubscriptionEvent,
   normalizeAsaasAccessToken,
   parseAsaasWebhookPayload,
   parsePaymentReferenceIds,
@@ -106,6 +107,65 @@ test('isMissingDatabaseColumnError detects PostgreSQL 42703 and PostgREST PGRST2
   )
   assert.equal(isMissingDatabaseColumnError({ code: '23505', message: 'duplicate key' }), false)
   assert.equal(isMissingDatabaseColumnError(null), false)
+})
+
+test('isSupersededSubscriptionEvent protects active switched subscription from old cancellation webhook', () => {
+  assert.equal(isSupersededSubscriptionEvent('sub_new_card', 'sub_old_pix'), true)
+  assert.equal(isSupersededSubscriptionEvent('sub_same', 'sub_same'), false)
+  assert.equal(isSupersededSubscriptionEvent(null, 'sub_old_pix'), false)
+  assert.equal(isSupersededSubscriptionEvent('sub_new', null), false)
+})
+
+test('AsaasGateway.cancelSubscription and enableCustomerWhatsAppNotifications exclude Boleto events cleanly', async () => {
+  const requests: Array<{ method: string; url: string; body: Record<string, unknown> | null }> = []
+  const originalFetch = globalThis.fetch
+
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input)
+    const method = init?.method || 'GET'
+    const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null
+    requests.push({ method, url, body })
+
+    if (method === 'GET' && url.includes('/notifications')) {
+      return new Response(
+        JSON.stringify({
+          data: [
+            { id: 'n1', event: 'PAYMENT_CREATED', deleted: false, whatsappEnabledForCustomer: false },
+            { id: 'n2', event: 'SEND_LINHA_DIGITAVEL', deleted: false, whatsappEnabledForCustomer: false },
+            { id: 'n3', event: 'PAYMENT_OVERDUE', deleted: false, whatsappEnabledForCustomer: false },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    }
+
+    return new Response(JSON.stringify({ deleted: true }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })
+  }) as typeof fetch
+
+  try {
+    const gateway = new AsaasGateway()
+    gateway.initialize('aact_prod_mocktoken')
+
+    const updated = await gateway.enableCustomerWhatsAppNotifications('cus_123')
+    assert.equal(updated, 2)
+    assert.equal(requests[1].method, 'PUT')
+    assert.ok(requests[1].url.endsWith('/notifications/batch'))
+    const batchList = requests[1].body?.notifications as Array<{ id: string; whatsappEnabledForCustomer: boolean }>
+    assert.deepEqual(
+      batchList.map((x) => x.id),
+      ['n1', 'n3']
+    )
+    assert.equal(batchList.every((x) => x.whatsappEnabledForCustomer === true), true)
+
+    await gateway.cancelSubscription('sub_old_pix')
+    assert.equal(requests[2].method, 'DELETE')
+    assert.ok(requests[2].url.endsWith('/subscriptions/sub_old_pix'))
+  } finally {
+    globalThis.fetch = originalFetch
+  }
 })
 
 test('parsePaymentReferenceIds and getUnusedSiblingPaymentLinkIds isolate dual checkout links safely', () => {

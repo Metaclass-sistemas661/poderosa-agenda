@@ -1,5 +1,6 @@
 import { log } from '../../observability/logger'
 import {
+  ASAAS_WHATSAPP_NOTIFICATION_EVENTS,
   getAsaasApiBaseUrl,
   normalizeAsaasAccessToken,
   type CheckoutBillingType,
@@ -273,6 +274,65 @@ export class AsaasGateway implements PaymentGateway {
       method: 'PUT',
       body: JSON.stringify({ active: false }),
     })
+  }
+
+  /**
+   * Cancela/remove uma assinatura no Asaas (remove também faturas pendentes/vencidas dela).
+   */
+  async cancelSubscription(subscriptionId: string): Promise<void> {
+    if (!subscriptionId) return
+    await this.requestJson(`/subscriptions/${encodeURIComponent(subscriptionId)}`, {
+      method: 'DELETE',
+    })
+    log.info('Asaas Subscription cancelled', { subscriptionId })
+  }
+
+  /**
+   * Habilita notificações automáticas por WhatsApp para eventos não-boleto de um cliente Asaas.
+   */
+  async enableCustomerWhatsAppNotifications(customerId: string): Promise<number> {
+    if (!customerId) return 0
+    const list = await this.requestJson<{
+      data?: Array<{
+        id: string
+        event: string
+        deleted?: boolean
+        whatsappEnabledForCustomer?: boolean
+      }>
+    }>(`/customers/${encodeURIComponent(customerId)}/notifications?limit=50`, { method: 'GET' })
+
+    const updates = (list.data ?? [])
+      .filter(
+        (n) =>
+          Boolean(n.id) &&
+          !n.deleted &&
+          ASAAS_WHATSAPP_NOTIFICATION_EVENTS.has(n.event) &&
+          !n.whatsappEnabledForCustomer
+      )
+      .map((n) => ({
+        id: n.id,
+        enabled: true,
+        emailEnabledForCustomer: true,
+        smsEnabledForCustomer: true,
+        whatsappEnabledForCustomer: true,
+      }))
+
+    if (updates.length === 0) return 0
+
+    await this.requestJson('/notifications/batch', {
+      method: 'PUT',
+      body: JSON.stringify({
+        customer: customerId,
+        notifications: updates,
+      }),
+    })
+
+    log.info('Asaas customer WhatsApp notifications enabled', {
+      customerId,
+      updatedCount: updates.length,
+    })
+
+    return updates.length
   }
 
   async createCheckoutPreference(request: CheckoutPreferenceRequest): Promise<string> {
