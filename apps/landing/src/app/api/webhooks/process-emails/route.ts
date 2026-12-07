@@ -3,6 +3,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { resend, EMAIL_FROM } from '@/lib/resend'
 import { safeEqual } from '@/lib/security/crypto'
 import { log } from '@/lib/observability/logger'
+import { OVERDUE_GRACE_DAYS } from '@/lib/subscriptions/asaas-lifecycle'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -13,6 +14,67 @@ function extractCronToken(request: Request): string {
     return authHeader.slice('Bearer '.length).trim()
   }
   return (request.headers.get('x-cron-secret') || '').trim()
+}
+
+/**
+ * Suspende automaticamente salões inadimplentes cuja carência de pagamento expirou.
+ */
+async function enforceExpiredSubscriptionGrace(
+  supabaseAdmin: ReturnType<typeof createAdminClient>
+): Promise<number> {
+  try {
+    const nowIso = new Date().toISOString()
+    const { data: overdueSalons, error } = await supabaseAdmin
+      .from('salons')
+      .select('id, name')
+      .eq('status', 'active')
+      .eq('subscription_status', 'overdue')
+      .lt('subscription_grace_until', nowIso)
+      .is('deleted_at', null)
+      .limit(50)
+
+    if (error) {
+      // Silencioso caso a Migration 30 ainda não tenha sido aplicada
+      if (error.code !== '42703') {
+        log.warn('[CRON] Failed to query overdue salons', { code: error.code, message: error.message })
+      }
+      return 0
+    }
+
+    if (!overdueSalons || overdueSalons.length === 0) return 0
+
+    let suspended = 0
+    for (const s of overdueSalons) {
+      const { error: updErr } = await supabaseAdmin
+        .from('salons')
+        .update({
+          status: 'suspended',
+          deactivation_reason: `Inadimplência automática (carência de ${OVERDUE_GRACE_DAYS} dias expirada)`,
+          updated_at: nowIso,
+        })
+        .eq('id', s.id)
+        .eq('status', 'active')
+
+      if (!updErr) {
+        suspended++
+        await supabaseAdmin.from('audit_logs').insert({
+          operation: 'SUBSCRIPTION_SUSPENDED_OVERDUE',
+          salon_id: s.id,
+          target_table: 'salons',
+          target_id: s.id,
+          status: 'SUCCESS',
+          metadata: { salon_name: s.name, grace_days: OVERDUE_GRACE_DAYS },
+        })
+      }
+    }
+
+    return suspended
+  } catch (err) {
+    log.warn('[CRON] Overdue grace sweep warning', {
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return 0
+  }
 }
 
 export async function GET(request: Request) {
@@ -31,6 +93,7 @@ export async function GET(request: Request) {
 
   try {
     const supabaseAdmin = createAdminClient()
+    const suspendedOverdueCount = await enforceExpiredSubscriptionGrace(supabaseAdmin)
 
     // 1. Reivindicação atômica via FOR UPDATE SKIP LOCKED (com fallback seguro caso RPC ainda não exista)
     let emails: Array<{
@@ -66,7 +129,13 @@ export async function GET(request: Request) {
     }
 
     if (emails.length === 0) {
-      return NextResponse.json({ message: 'No pending emails', processed: 0, sent: 0, failed: 0 })
+      return NextResponse.json({
+        message: 'No pending emails',
+        processed: 0,
+        sent: 0,
+        failed: 0,
+        suspendedOverdue: suspendedOverdueCount,
+      })
     }
 
     let sentCount = 0
@@ -134,6 +203,7 @@ export async function GET(request: Request) {
       processed: emails.length,
       sent: sentCount,
       failed: failedCount,
+      suspendedOverdue: suspendedOverdueCount,
     })
   } catch (err) {
     log.error('[WEBHOOK] Fatal error processing email queue', err instanceof Error ? err : undefined)

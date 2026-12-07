@@ -20,6 +20,8 @@
     "src/lib/export/clients-data.ts",
     "src/lib/export/clients-excel.ts",
     "src/lib/export/clients-pdf.ts",
+    "src/lib/subscriptions/asaas-lifecycle.ts",
+    "src/lib/integrations/payments/*.ts",
     "test/**/*.ts"
   ],
   "exclude": ["node_modules", ".next", ".test-dist"]

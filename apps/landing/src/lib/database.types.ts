@@ -132,6 +132,13 @@ export interface Database {
           address_neighborhood: string | null
           owner_id: string | null
           deleted_at: string | null
+          deactivation_reason: string | null
+          plan_expires_at: string | null
+          asaas_customer_id: string | null
+          asaas_subscription_id: string | null
+          asaas_payment_link_id: string | null
+          subscription_status: 'active' | 'overdue' | 'cancelled' | 'inactive' | null
+          subscription_grace_until: string | null
           created_at: string
           updated_at: string
         }
@@ -155,6 +162,13 @@ export interface Database {
           address_neighborhood?: string | null
           owner_id?: string | null
           deleted_at?: string | null
+          deactivation_reason?: string | null
+          plan_expires_at?: string | null
+          asaas_customer_id?: string | null
+          asaas_subscription_id?: string | null
+          asaas_payment_link_id?: string | null
+          subscription_status?: 'active' | 'overdue' | 'cancelled' | 'inactive' | null
+          subscription_grace_until?: string | null
           created_at?: string
           updated_at?: string
         }
@@ -178,6 +192,13 @@ export interface Database {
           address_neighborhood?: string | null
           owner_id?: string | null
           deleted_at?: string | null
+          deactivation_reason?: string | null
+          plan_expires_at?: string | null
+          asaas_customer_id?: string | null
+          asaas_subscription_id?: string | null
+          asaas_payment_link_id?: string | null
+          subscription_status?: 'active' | 'overdue' | 'cancelled' | 'inactive' | null
+          subscription_grace_until?: string | null
           created_at?: string
           updated_at?: string
         }

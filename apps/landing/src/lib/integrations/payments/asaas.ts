@@ -1,31 +1,99 @@
-import { log } from '@/lib/observability/logger'
-import { PaymentGateway, PixChargeRequest, PixChargeResponse } from './types'
+import { log } from '../../observability/logger'
+import {
+  getAsaasApiBaseUrl,
+  normalizeAsaasAccessToken,
+  type SubscriptionCycle,
+} from '../../subscriptions/asaas-lifecycle'
+import type {
+  CheckoutLinkResult,
+  CheckoutPreferenceRequest,
+  PaymentGateway,
+  PixChargeRequest,
+  PixChargeResponse,
+} from './types'
+
+export interface AsaasPaymentDetails {
+  id: string
+  status: string
+  value: number
+  netValue?: number
+  dueDate?: string | null
+  billingType: string
+  externalReference: string | null
+  subscription: string | null
+  paymentLink: string | null
+  customer: string | null
+  invoiceUrl: string | null
+}
+
+export interface AsaasSubscriptionDetails {
+  id: string
+  status: string
+  cycle: string
+  value: number
+  nextDueDate: string | null
+  customer: string | null
+  externalReference: string | null
+  billingType: string | null
+  deleted?: boolean
+}
+
+export interface AsaasPaymentLinkDetails {
+  id: string
+  name: string
+  url: string
+  value: number
+  chargeType: string
+  subscriptionCycle: string | null
+  externalReference: string | null
+}
 
 export class AsaasGateway implements PaymentGateway {
   private apiKey: string = ''
-  private baseUrl = process.env.ASAAS_API_URL || 'https://sandbox.asaas.com/api/v3' // Sandbox por padrão
+  private baseUrl: string = getAsaasApiBaseUrl()
 
   initialize(accessToken: string): void {
-    this.apiKey = accessToken
+    this.apiKey = normalizeAsaasAccessToken(accessToken)
+  }
+
+  private async requestJson<T>(path: string, init: RequestInit = {}): Promise<T> {
+    if (!this.apiKey) {
+      throw new Error('Asaas is not initialized')
+    }
+
+    const response = await fetch(`${this.baseUrl}${path}`, {
+      ...init,
+      headers: {
+        access_token: this.apiKey,
+        ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(init.headers ?? {}),
+      },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(10000),
+    })
+
+    const data = (await response.json().catch(() => ({}))) as T & {
+      errors?: Array<{ description?: string }>
+    }
+
+    if (!response.ok) {
+      const apiErr = data?.errors?.[0]?.description
+      throw new Error(apiErr || `Asaas API error (${response.status})`)
+    }
+
+    return data
   }
 
   async createPixCharge(request: PixChargeRequest): Promise<PixChargeResponse> {
     if (!this.apiKey) throw new Error('Asaas is not initialized')
 
-    // Asaas requer a criação de um cliente (Customer) antes de gerar cobrança
-    // Em produção, isso deve ser cacheado. Simplificado para o exemplo:
     const customer = await this.getOrCreateCustomer(request)
-
     const dueDate = new Date()
     dueDate.setMinutes(dueDate.getMinutes() + (request.expiresInMinutes || 30))
 
     try {
-      const response = await fetch(`${this.baseUrl}/payments`, {
+      const data = await this.requestJson<{ id: string }>('/payments', {
         method: 'POST',
-        headers: {
-          'access_token': this.apiKey,
-          'Content-Type': 'application/json'
-        },
         body: JSON.stringify({
           customer: customer.id,
           billingType: 'PIX',
@@ -33,35 +101,22 @@ export class AsaasGateway implements PaymentGateway {
           dueDate: dueDate.toISOString().split('T')[0],
           description: request.description,
         }),
-        signal: AbortSignal.timeout(10000),
       })
 
-      const data = await response.json()
-
-      if (!response.ok) {
-        throw new Error(data.errors?.[0]?.description || 'Asaas API Error')
-      }
-
-      // Buscar o QR Code da cobrança criada
-      const qrCodeResponse = await fetch(`${this.baseUrl}/payments/${encodeURIComponent(data.id)}/pixQrCode`, {
-        method: 'GET',
-        headers: { 'access_token': this.apiKey },
-        signal: AbortSignal.timeout(10000),
-      })
-      const qrCodeData = await qrCodeResponse.json()
-
-      if (!qrCodeResponse.ok) {
-        throw new Error(qrCodeData.errors?.[0]?.description || 'Asaas API Error fetching QR Code')
-      }
+      const qrCodeData = await this.requestJson<{
+        encodedImage: string
+        payload: string
+        expirationDate: string
+      }>(`/payments/${encodeURIComponent(data.id)}/pixQrCode`, { method: 'GET' })
 
       log.info('Asaas Pix Charge created', { chargeId: data.id })
 
       return {
         id: data.id,
-        qrCode: qrCodeData.encodedImage, // Imagem base64
-        qrCodeText: qrCodeData.payload, // Pix Copia e Cola
+        qrCode: qrCodeData.encodedImage,
+        qrCodeText: qrCodeData.payload,
         expiresAt: qrCodeData.expirationDate,
-        gateway: 'asaas'
+        gateway: 'asaas',
       }
     } catch (error) {
       log.error('Failed to create Asaas Pix Charge', error as Error)
@@ -69,89 +124,165 @@ export class AsaasGateway implements PaymentGateway {
     }
   }
 
-  private async getOrCreateCustomer(request: PixChargeRequest) {
-    const response = await fetch(`${this.baseUrl}/customers`, {
+  private async getOrCreateCustomer(request: {
+    customerName: string
+    customerEmail?: string
+    customerDocument?: string
+  }): Promise<{ id: string }> {
+    if (request.customerEmail) {
+      const existing = await this.findCustomerByEmail(request.customerEmail).catch(() => null)
+      if (existing) return existing
+    }
+
+    const data = await this.requestJson<{ id?: string }>('/customers', {
       method: 'POST',
-      headers: {
-        'access_token': this.apiKey,
-        'Content-Type': 'application/json'
-      },
       body: JSON.stringify({
         name: request.customerName,
         email: request.customerEmail,
-        cpfCnpj: request.customerDocument
+        cpfCnpj: request.customerDocument,
       }),
-      signal: AbortSignal.timeout(10000),
     })
-    const data = await response.json()
-    if (!response.ok || !data?.id) {
-      throw new Error(data?.errors?.[0]?.description || 'Asaas API Error creating customer')
+
+    if (!data?.id) {
+      throw new Error('Asaas API Error creating customer')
     }
-    return data
+    return { id: data.id }
+  }
+
+  async findCustomerByEmail(email: string): Promise<{ id: string } | null> {
+    const res = await this.requestJson<{ data?: Array<{ id: string }> }>(
+      `/customers?email=${encodeURIComponent(email.trim().toLowerCase())}&limit=1`,
+      { method: 'GET' }
+    )
+    const hit = res?.data?.[0]
+    return hit?.id ? { id: hit.id } : null
   }
 
   async checkPaymentStatus(chargeId: string): Promise<'PENDING' | 'PAID' | 'EXPIRED' | 'CANCELLED'> {
-    if (!this.apiKey) throw new Error('Asaas is not initialized')
-
-    const response = await fetch(`${this.baseUrl}/payments/${encodeURIComponent(chargeId)}`, {
-      method: 'GET',
-      headers: { 'access_token': this.apiKey },
-      signal: AbortSignal.timeout(10000),
-    })
-    const data = await response.json()
-
-    if (!response.ok) {
-      throw new Error(data?.errors?.[0]?.description || `Asaas checkPaymentStatus failed (${response.status})`)
-    }
-    
+    const data = await this.getPayment(chargeId)
     if (data.status === 'RECEIVED' || data.status === 'CONFIRMED') return 'PAID'
     if (data.status === 'OVERDUE') return 'EXPIRED'
     if (data.status === 'REFUNDED') return 'CANCELLED'
     return 'PENDING'
   }
 
-  async handleWebhook(payload: any): Promise<{ chargeId: string; status: 'PAID' | 'EXPIRED' | 'CANCELLED' } | null> {
+  async getPayment(paymentId: string): Promise<AsaasPaymentDetails> {
+    return this.requestJson<AsaasPaymentDetails>(
+      `/payments/${encodeURIComponent(paymentId)}`,
+      { method: 'GET' }
+    )
+  }
+
+  async getSubscription(subscriptionId: string): Promise<AsaasSubscriptionDetails> {
+    return this.requestJson<AsaasSubscriptionDetails>(
+      `/subscriptions/${encodeURIComponent(subscriptionId)}`,
+      { method: 'GET' }
+    )
+  }
+
+  async getPaymentLink(linkId: string): Promise<AsaasPaymentLinkDetails> {
+    return this.requestJson<AsaasPaymentLinkDetails>(
+      `/paymentLinks/${encodeURIComponent(linkId)}`,
+      { method: 'GET' }
+    )
+  }
+
+  async handleWebhook(payload: {
+    event?: string
+    payment?: { id?: string }
+  }): Promise<{ chargeId: string; status: 'PAID' | 'EXPIRED' | 'CANCELLED' } | null> {
+    const paymentId = payload?.payment?.id
+    if (!paymentId) return null
     if (payload.event === 'PAYMENT_RECEIVED' || payload.event === 'PAYMENT_CONFIRMED') {
-      return { chargeId: payload.payment.id, status: 'PAID' }
+      return { chargeId: paymentId, status: 'PAID' }
+    }
+    if (payload.event === 'PAYMENT_OVERDUE') {
+      return { chargeId: paymentId, status: 'EXPIRED' }
     }
     return null
   }
 
-  async createCheckoutPreference(request: import('./types').CheckoutPreferenceRequest): Promise<string> {
+  /**
+   * Gera um Link de Pagamento recorrente (Assinatura Mensal ou Anual no Asaas).
+   * Permite Pix, Boleto ou Cartão de Crédito e cria automaticamente a assinatura no Asaas
+   * quando o responsável conclui a contratação na página hospedada.
+   */
+  async createCheckoutLink(request: CheckoutPreferenceRequest): Promise<CheckoutLinkResult> {
     if (!this.apiKey) throw new Error('Asaas is not initialized')
 
+    const subscriptionCycle: SubscriptionCycle = request.isAnnual ? 'YEARLY' : 'MONTHLY'
+
     try {
-      const response = await fetch(`${this.baseUrl}/paymentLinks`, {
+      const data = await this.requestJson<{
+        id: string
+        url: string
+        chargeType?: string
+        subscriptionCycle?: string | null
+      }>('/paymentLinks', {
         method: 'POST',
-        headers: {
-          'access_token': this.apiKey,
-          'Content-Type': 'application/json'
-        },
         body: JSON.stringify({
           name: request.title,
-          description: request.title,
+          description: `${request.title} — Assinatura recorrente sem fidelidade`,
           billingType: 'UNDEFINED',
-          chargeType: 'DETACHED',
+          chargeType: 'RECURRENT',
+          subscriptionCycle,
           value: request.amount,
           dueDateLimitDays: 3,
-          externalReference: request.referenceId
+          notificationEnabled: true,
+          externalReference: request.referenceId,
         }),
-        signal: AbortSignal.timeout(10000),
       })
 
-      const data = await response.json()
-
-      if (!response.ok) {
-        throw new Error(data.errors?.[0]?.description || 'Asaas API Error creating checkout preference')
+      if (!data?.id || !data?.url) {
+        throw new Error('Asaas API did not return payment link ID or URL')
       }
 
-      log.info('Asaas Payment Link created', { linkId: data.id })
+      log.info('Asaas Recurrent Payment Link created', {
+        linkId: data.id,
+        chargeType: data.chargeType || 'RECURRENT',
+        subscriptionCycle: data.subscriptionCycle || subscriptionCycle,
+      })
 
-      // Retorna a URL da fatura hospedada pelo Asaas
-      return data.url
+      return {
+        id: data.id,
+        url: data.url,
+        chargeType: 'RECURRENT',
+        subscriptionCycle,
+      }
     } catch (error) {
-      log.error('Failed to create Asaas Checkout Link', error as Error)
+      log.error('Failed to create Asaas Recurrent Checkout Link', error as Error)
       throw error
     }
+  }
+
+  async createCheckoutPreference(request: CheckoutPreferenceRequest): Promise<string> {
+    const result = await this.createCheckoutLink(request)
+    return result.url
+  }
+
+  /**
+   * Cria uma assinatura recorrente direta (/v3/subscriptions) para um cliente já existente no Asaas.
+   */
+  async createSubscription(params: {
+    customerId: string
+    value: number
+    cycle: SubscriptionCycle
+    nextDueDate: string
+    description: string
+    externalReference: string
+    billingType?: 'UNDEFINED' | 'PIX' | 'BOLETO' | 'CREDIT_CARD'
+  }): Promise<AsaasSubscriptionDetails> {
+    return this.requestJson<AsaasSubscriptionDetails>('/subscriptions', {
+      method: 'POST',
+      body: JSON.stringify({
+        customer: params.customerId,
+        billingType: params.billingType ?? 'UNDEFINED',
+        value: params.value,
+        nextDueDate: params.nextDueDate,
+        cycle: params.cycle,
+        description: params.description,
+        externalReference: params.externalReference,
+      }),
+    })
   }
 }

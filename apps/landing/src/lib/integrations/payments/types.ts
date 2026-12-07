@@ -21,12 +21,19 @@ export interface CheckoutPreferenceRequest {
   referenceId: string
   customerEmail: string
   customerName: string
-  isAnnual?: boolean // Define se permite parcelamento (se true)
+  isAnnual?: boolean
+}
+
+export interface CheckoutLinkResult {
+  id: string
+  url: string
+  chargeType: 'RECURRENT' | 'DETACHED'
+  subscriptionCycle: 'MONTHLY' | 'YEARLY' | null
 }
 
 export interface PaymentGateway {
   /**
-   * Inicializa o gateway com as credenciais do salão
+   * Inicializa o gateway com as credenciais do salão ou da plataforma
    */
   initialize(accessToken: string): void
 
@@ -36,19 +43,24 @@ export interface PaymentGateway {
   createPixCharge(request: PixChargeRequest): Promise<PixChargeResponse>
 
   /**
-   * Gera um link de Checkout (Preference)
+   * Gera uma URL de Checkout recorrente (Assinatura)
    */
   createCheckoutPreference?(request: CheckoutPreferenceRequest): Promise<string>
+
+  /**
+   * Gera um link estruturado de Checkout recorrente retornando ID e URL
+   */
+  createCheckoutLink?(request: CheckoutPreferenceRequest): Promise<CheckoutLinkResult>
 
   /**
    * Verifica o status de um pagamento
    */
   checkPaymentStatus(chargeId: string): Promise<'PENDING' | 'PAID' | 'EXPIRED' | 'CANCELLED'>
-  
+
   /**
    * Processa Webhooks do Gateway
    */
-  handleWebhook(payload: any, signature?: string): Promise<{
+  handleWebhook(payload: unknown, signature?: string): Promise<{
     chargeId: string
     status: 'PAID' | 'EXPIRED' | 'CANCELLED'
   } | null>

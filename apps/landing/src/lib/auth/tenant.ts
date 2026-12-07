@@ -3,6 +3,7 @@ import 'server-only'
 import { createClient } from '@/lib/supabase/server'
 import { AuthorizationError, type UserRole } from './authorization'
 import type { Database } from '@/lib/database.types'
+import { isSubscriptionGraceExpired } from '@/lib/subscriptions/asaas-lifecycle'
 
 type SupabaseClient = ReturnType<typeof createClient>
 
@@ -36,7 +37,14 @@ interface AdminUserData {
   role: string
   name: string
   email: string
-  salons: { id: string; name: string; status?: string; deleted_at?: string | null } | null
+  salons: {
+    id: string
+    name: string
+    status?: string
+    deleted_at?: string | null
+    subscription_status?: string | null
+    subscription_grace_until?: string | null
+  } | null
 }
 
 /**
@@ -65,9 +73,7 @@ export async function getTrustedTenantContext(): Promise<TenantContext> {
         name,
         email,
         salons:salon_id (
-          id,
-          name,
-          status
+          *
         )
       `
     )
@@ -87,7 +93,7 @@ export async function getTrustedTenantContext(): Promise<TenantContext> {
     email: data.email,
     salons:
       data.salons && typeof data.salons === 'object' && !Array.isArray(data.salons)
-        ? (data.salons as { id: string; name: string; status?: string })
+        ? (data.salons as AdminUserData['salons'])
         : null,
   }
 
@@ -103,8 +109,11 @@ export async function getTrustedTenantContext(): Promise<TenantContext> {
 
   if (
     userRole !== 'superadmin' &&
-    adminUser.salons?.status &&
-    adminUser.salons.status !== 'active'
+    ((adminUser.salons?.status && adminUser.salons.status !== 'active') ||
+      isSubscriptionGraceExpired(
+        adminUser.salons?.subscription_status,
+        adminUser.salons?.subscription_grace_until
+      ))
   ) {
     throw new AuthorizationError('Salon is inactive or suspended', 'SALON_BLOCKED')
   }

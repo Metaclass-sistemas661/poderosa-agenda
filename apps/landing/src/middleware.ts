@@ -15,6 +15,7 @@ import type { NextRequest } from 'next/server'
 import { updateSession } from '@/lib/supabase/middleware'
 import { rateLimitMiddleware, RATE_LIMIT_PRESETS } from '@/lib/rate-limit'
 import { applySecurityHeadersToResponse } from '@/lib/security/headers'
+import { isSubscriptionGraceExpired } from '@/lib/subscriptions/asaas-lifecycle'
 
 // Protected routes configuration
 const PROTECTED_ROUTES = {
@@ -182,24 +183,42 @@ export async function middleware(request: NextRequest) {
       return applySecurityHeadersToResponse(NextResponse.redirect(loginUrl), { requestId })
     }
 
-    // Verify salon status & soft-delete (skip blocking when already on /salon/bloqueado)
+    // Verify salon status, soft-delete & expired overdue grace period (skip blocking when already on /salon/bloqueado)
     if (typedAdminUser.role !== 'superadmin') {
       const { data: salon } = await supabase
         .from('salons')
-        .select('status, deleted_at')
+        .select('*')
         .eq('id', typedAdminUser.salon_id)
         .single()
 
+      const salonRecord = salon as {
+        status?: string | null
+        deleted_at?: string | null
+        subscription_status?: string | null
+        subscription_grace_until?: string | null
+      } | null
+
+      const graceExpired = isSubscriptionGraceExpired(
+        salonRecord?.subscription_status,
+        salonRecord?.subscription_grace_until
+      )
+
       const isBlockedPage = pathname.startsWith('/salon/bloqueado')
       const isSalonBlocked =
-        !salon ||
-        Boolean(salon.deleted_at) ||
-        salon.status === 'inactive' ||
-        salon.status === 'suspended'
+        !salonRecord ||
+        Boolean(salonRecord.deleted_at) ||
+        salonRecord.status === 'inactive' ||
+        salonRecord.status === 'suspended' ||
+        graceExpired
 
       if (isSalonBlocked && !isBlockedPage) {
         const blockedUrl = new URL('/salon/bloqueado', request.url)
-        blockedUrl.searchParams.set('reason', salon?.status === 'suspended' ? 'suspended' : 'inactive')
+        const reason = graceExpired
+          ? 'PAYMENT_OVERDUE'
+          : salonRecord?.status === 'suspended'
+          ? 'suspended'
+          : 'inactive'
+        blockedUrl.searchParams.set('reason', reason)
         return applySecurityHeadersToResponse(NextResponse.redirect(blockedUrl), { requestId })
       }
 

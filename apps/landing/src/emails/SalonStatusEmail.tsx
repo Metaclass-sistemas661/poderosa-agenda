@@ -20,6 +20,7 @@ interface SalonStatusEmailProps {
   salonName: string
   ownerName: string
   status: 'active' | 'inactive' | 'suspended' | 'overdue'
+  paymentUrl?: string | null
 }
 
 type StatusContent = {
@@ -37,6 +38,7 @@ export const SalonStatusEmail = ({
   salonName = 'Salão Teste',
   ownerName = 'Proprietário',
   status = 'active',
+  paymentUrl = null,
 }: SalonStatusEmailProps) => {
   const getStatusContent = (): StatusContent => {
     switch (status) {
@@ -60,22 +62,21 @@ export const SalonStatusEmail = ({
           color: colors.warning,
           variant: 'warning',
           message:
-            'Sua conta foi suspensa temporariamente devido a uma possível violação de nossos termos de uso ou pendência de verificação. Para regularizar sua situação e restaurar o acesso, por favor entre em contato com nosso suporte.',
-          actionText: 'Falar com o Suporte',
-          actionUrl:
-            'https://api.whatsapp.com/send?phone=5511999999999&text=Olá,%20preciso%20de%20ajuda%20com%20minha%20conta',
+            'Sua conta foi suspensa temporariamente devido a pendências de assinatura ou verificação cadastral. Para regularizar sua situação e restaurar o acesso imediatamente, regularize o pagamento ou fale com nosso suporte.',
+          actionText: paymentUrl ? 'Regularizar Pagamento' : 'Falar com o Suporte',
+          actionUrl: paymentUrl || 'https://poderosaagenda.com.br/contato',
         }
       case 'overdue':
         return {
-          preview: 'Aviso de pendência financeira',
-          title: 'Aviso de Inadimplência',
+          preview: 'Aviso de pendência financeira na assinatura',
+          title: 'Fatura da Assinatura em Aberto',
           emoji: '💳',
           color: colors.error,
           variant: 'error',
           message:
-            'Identificamos uma pendência financeira em sua conta, o que resultou no bloqueio temporário do acesso ao sistema. Para continuar aproveitando nossos recursos sem interrupções, solicitamos a regularização do pagamento.',
-          actionText: 'Regularizar Pagamento',
-          actionUrl: 'https://poderosaagenda.com.br/financeiro',
+            'Identificamos que a fatura recorrente do seu salão não foi compensada até a data de vencimento. Realize o pagamento em até 3 dias corridos para evitar a suspensão automática do acesso ao painel.',
+          actionText: paymentUrl ? 'Pagar Fatura Agora' : 'Falar com o Suporte',
+          actionUrl: paymentUrl || 'https://poderosaagenda.com.br/contato',
         }
       case 'inactive':
       default:
@@ -88,8 +89,7 @@ export const SalonStatusEmail = ({
           message:
             'Informamos que a conta do seu salão foi inativada pelo administrador. Durante este período, o acesso ao sistema estará bloqueado. Se você acredita que isso é um erro, entre em contato com nosso suporte.',
           actionText: 'Falar com o Suporte',
-          actionUrl:
-            'https://api.whatsapp.com/send?phone=5511999999999&text=Olá,%20minha%20conta%20foi%20inativada%20e%20preciso%20de%20ajuda',
+          actionUrl: 'https://poderosaagenda.com.br/contato',
         }
     }
   }

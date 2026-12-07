@@ -20,6 +20,15 @@ function SalonBloqueadoContent() {
           icon: '🚫',
           color: 'red',
         }
+      case 'PAYMENT_OVERDUE':
+      case 'OVERDUE':
+        return {
+          title: 'Assinatura com Pagamento Pendente',
+          description:
+            'A mensalidade ou renovação da assinatura do salão está vencida após o período de carência. Assim que o pagamento for compensado pelo Asaas, o acesso é reativado automaticamente.',
+          icon: '💳',
+          color: 'yellow',
+        }
       case 'SALON_SUSPENDED':
       case 'SUSPENDED':
         return {

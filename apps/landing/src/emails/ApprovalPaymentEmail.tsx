@@ -75,7 +75,7 @@ export const ApprovalPaymentEmail = ({
                 textTransform: 'uppercase' as const,
               }}
             >
-              {isAnnual ? 'Plano Anual' : 'Plano Mensal'}
+              {isAnnual ? 'Assinatura Anual' : 'Assinatura Mensal'}
             </Text>
             <Text
               style={{
@@ -99,17 +99,15 @@ export const ApprovalPaymentEmail = ({
             >
               R$ {planPrice}
             </Text>
-            {!isAnnual && (
-              <Text
-                style={{
-                  color: colors.slate[500],
-                  fontSize: '12px',
-                  margin: '2px 0 0',
-                }}
-              >
-                /mês
-              </Text>
-            )}
+            <Text
+              style={{
+                color: colors.slate[500],
+                fontSize: '12px',
+                margin: '2px 0 0',
+              }}
+            >
+              {isAnnual ? '/ano (renovação automática)' : '/mês (renovação automática)'}
+            </Text>
           </Column>
         </Row>
       </Section>

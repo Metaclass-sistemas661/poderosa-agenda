@@ -27,6 +27,7 @@ import {
   Headphones
 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
+import { isSubscriptionGraceExpired } from '@/lib/subscriptions/asaas-lifecycle'
 import { cn } from '@/lib/utils'
 import { SalonLayoutContext } from '@/contexts/SalonLayoutContext'
 import { buildSearchOrClause, SEARCH_MAX_LENGTH } from '@/lib/search/security'
@@ -332,17 +333,28 @@ function SalonLayoutInner({ children }: { children: React.ReactNode }) {
         return
       }
 
-      // Enterprise: Check salon status (active, inactive, suspended, deleted)
-      const salonData = adminUser.salons as (Salon & { deleted_at?: string | null }) | null
+      // Enterprise: Check salon status (active, inactive, suspended, deleted, overdue grace expired)
+      const salonData = adminUser.salons as (Salon & {
+        deleted_at?: string | null
+        subscription_status?: string | null
+        subscription_grace_until?: string | null
+      }) | null
+      const graceExpired = isSubscriptionGraceExpired(
+        salonData?.subscription_status,
+        salonData?.subscription_grace_until
+      )
       const isSalonBlocked =
         !salonData ||
         Boolean(salonData.deleted_at) ||
         salonData.status === 'inactive' ||
-        salonData.status === 'suspended'
+        salonData.status === 'suspended' ||
+        graceExpired
 
       if (isSalonBlocked && !isBlockedRoute) {
         const reason = !salonData || salonData.deleted_at
           ? 'SALON_DELETED'
+          : graceExpired
+          ? 'PAYMENT_OVERDUE'
           : salonData.status === 'inactive'
           ? 'SALON_INACTIVE'
           : 'SALON_SUSPENDED'

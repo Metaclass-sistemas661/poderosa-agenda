@@ -5,6 +5,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { createClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { createPaymentGateway } from '@/lib/integrations/payments'
+import { normalizeAsaasAccessToken, PLAN_PRICING } from '@/lib/subscriptions/asaas-lifecycle'
 import { render } from '@react-email/render'
 import { requireServerSuperadmin } from '@/lib/auth/tenant'
 import { AuthorizationError } from '@/lib/auth/authorization'
@@ -12,9 +13,9 @@ import { log } from '@/lib/observability/logger'
 import ApprovalPaymentEmail from '@/emails/ApprovalPaymentEmail'
 import { resend, EMAIL_FROM } from '@/lib/resend'
 
-const DEFAULT_PLAN_PRICE = 49.90
-const ANNUAL_PLAN_PRICE = 478.80
-const DEFAULT_PLAN_TITLE = 'Assinatura Poderosa Agenda (Mensal)'
+const DEFAULT_PLAN_PRICE = PLAN_PRICING.monthly.amount
+const ANNUAL_PLAN_PRICE = PLAN_PRICING.annual.amount
+const DEFAULT_PLAN_TITLE = PLAN_PRICING.monthly.title
 
 interface ProvisionResult {
     success: boolean
@@ -76,20 +77,29 @@ export async function approveAndProvisionSalon(requestId: string): Promise<Provi
             return { success: false, error: 'Esta solicitação já foi processada.' }
         }
 
-        // 3. Generate Asaas Checkout Link
-        let asaasToken = process.env.ASAAS_ACCESS_TOKEN || ''
-        if (asaasToken && !asaasToken.startsWith('$')) {
-            asaasToken = '$' + asaasToken
-        }
+        // 3. Generate Asaas Recurrent Checkout Link (Monthly / Annual Subscription)
+        const asaasToken = normalizeAsaasAccessToken(process.env.ASAAS_ACCESS_TOKEN)
         const paymentGateway = createPaymentGateway('asaas', asaasToken)
 
         let paymentLink = ''
+        let paymentLinkId: string | null = null
 
         const isAnnualPlan = request.plan_type === 'annual'
         const finalPrice = isAnnualPlan ? ANNUAL_PLAN_PRICE : DEFAULT_PLAN_PRICE
-        const finalTitle = isAnnualPlan ? 'Assinatura Poderosa Agenda (Anual)' : DEFAULT_PLAN_TITLE
+        const finalTitle = isAnnualPlan ? PLAN_PRICING.annual.title : DEFAULT_PLAN_TITLE
 
-        if (paymentGateway.createCheckoutPreference) {
+        if (paymentGateway.createCheckoutLink) {
+            const linkResult = await paymentGateway.createCheckoutLink({
+                title: finalTitle,
+                amount: finalPrice,
+                referenceId: parsedId.data,
+                customerEmail: request.email,
+                customerName: request.owner_name,
+                isAnnual: isAnnualPlan
+            })
+            paymentLink = linkResult.url
+            paymentLinkId = linkResult.id
+        } else if (paymentGateway.createCheckoutPreference) {
             paymentLink = await paymentGateway.createCheckoutPreference({
                 title: finalTitle,
                 amount: finalPrice,
@@ -112,7 +122,10 @@ export async function approveAndProvisionSalon(requestId: string): Promise<Provi
             .from('access_requests')
             .update({
                 status: 'awaiting_payment',
+                payment_status: 'pending',
                 payment_amount: finalPrice,
+                payment_reference: paymentLinkId,
+                onboarding_stage: 'payment_pending',
                 updated_at: new Date().toISOString(),
             })
             .eq('id', parsedId.data)
