@@ -9,6 +9,7 @@ import { AuthorizationError } from '@/lib/auth/authorization'
 import { resend, EMAIL_FROM } from '@/lib/resend'
 import { log } from '@/lib/observability/logger'
 import { formatCPF, validateCPF } from '@/lib/formatters'
+import { resolveCanonicalPublicSiteUrl } from '@/lib/site-url'
 
 function generateTemporaryPassword(length = 14): string {
   const sets = ['ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghijkmnpqrstuvwxyz', '23456789', '!@#$%*']
@@ -43,7 +44,7 @@ async function sendAccessCredentialsEmail(params: {
     return false
   }
 
-  const baseUrl = (process.env.NEXT_PUBLIC_SITE_URL || 'https://poderosaagenda.com.br').replace(/\/+$/, '')
+  const baseUrl = resolveCanonicalPublicSiteUrl()
   const loginUrl = `${baseUrl}/login`
   const safeName = escapeHtml(params.name)
   const safeEmail = escapeHtml(params.email)

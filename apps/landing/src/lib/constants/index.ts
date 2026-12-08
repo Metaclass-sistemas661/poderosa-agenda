@@ -5,9 +5,13 @@
  * and ensure consistency across the application.
  */
 
+import { resolveCanonicalPublicSiteUrl } from '@/lib/site-url'
+
 // Application Info
 export const APP_NAME = 'Poderosa Agenda'
-export const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://poderosa-agenda.com'
+export const APP_URL = resolveCanonicalPublicSiteUrl(
+    process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL
+)
 export const APP_VERSION = '1.0.0'
 
 // Pagination

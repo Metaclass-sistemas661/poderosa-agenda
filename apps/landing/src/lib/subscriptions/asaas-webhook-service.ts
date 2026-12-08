@@ -5,6 +5,7 @@ import { render } from '@react-email/render'
 import { createAdminClient } from '@/lib/supabase/admin'
 import type { Database, Json } from '@/lib/database.types'
 import { AsaasGateway } from '@/lib/integrations/payments'
+import { resolveCanonicalPublicSiteUrl } from '@/lib/site-url'
 import { resend, EMAIL_FROM } from '@/lib/resend'
 import { log } from '@/lib/observability/logger'
 import WelcomeEmail from '@/emails/WelcomeEmail'
@@ -44,7 +45,7 @@ const MIGRATION_30_OPTIONAL_COLUMNS = [
 ] as const
 
 function getNextPublicSiteUrl(): string {
-  return process.env.NEXT_PUBLIC_SITE_URL || 'https://poderosaagenda.com.br'
+  return resolveCanonicalPublicSiteUrl()
 }
 
 /** Gera senha temporária com CSPRNG garantindo todas as classes de caracteres. */

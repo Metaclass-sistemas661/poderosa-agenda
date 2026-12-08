@@ -4,6 +4,7 @@ import {
   isPrivateOrReservedIP,
   validateSafeWebhookUrl,
 } from '../src/lib/security/url'
+import { resolveCanonicalPublicSiteUrl } from '../src/lib/site-url'
 
 test('isPrivateOrReservedIP identifies loopback, link-local, RFC1918 and IPv6 ULA', () => {
   const blocked = [
@@ -71,4 +72,14 @@ test('validateSafeWebhookUrl rejects SSRF vectors and unsafe schemes', () => {
 
   const ok = validateSafeWebhookUrl('https://webhooks.cliente.com.br/poderosa')
   assert.equal(ok.valid, true)
+})
+
+test('resolveCanonicalPublicSiteUrl prevents localhost:3001 from leaking into outbound emails', () => {
+  assert.equal(resolveCanonicalPublicSiteUrl('http://localhost:3001'), 'https://poderosaagenda.com.br')
+  assert.equal(resolveCanonicalPublicSiteUrl('http://127.0.0.1:3001/'), 'https://poderosaagenda.com.br')
+  assert.equal(resolveCanonicalPublicSiteUrl(''), 'https://poderosaagenda.com.br')
+  assert.equal(
+    resolveCanonicalPublicSiteUrl('https://poderosaagenda.com.br/'),
+    'https://poderosaagenda.com.br'
+  )
 })

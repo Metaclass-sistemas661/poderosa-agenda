@@ -1,7 +1,8 @@
 import type { MetadataRoute } from 'next'
+import { resolveCanonicalPublicSiteUrl } from '@/lib/site-url'
 
 export default function robots(): MetadataRoute.Robots {
-  const baseUrl = (process.env.NEXT_PUBLIC_SITE_URL || 'https://poderosaagenda.com.br').replace(/\/+$/, '')
+  const baseUrl = resolveCanonicalPublicSiteUrl()
 
   return {
     rules: [

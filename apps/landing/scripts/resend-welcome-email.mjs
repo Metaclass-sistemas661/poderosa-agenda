@@ -16,7 +16,26 @@ if (!requestId) { console.error('Uso: node resend-welcome-email.mjs <requestId>'
 
 const sb = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } })
 const resend = new Resend(env.RESEND_API_KEY)
-const SITE = env.NEXT_PUBLIC_SITE_URL || 'https://poderosaagenda.com.br'
+function resolvePublicSiteUrl(raw) {
+  try {
+    const parsed = new URL((raw || '').trim())
+    const host = parsed.hostname.toLowerCase()
+    if (
+      parsed.protocol === 'https:' &&
+      host !== 'localhost' &&
+      host !== '127.0.0.1' &&
+      !host.endsWith('.local') &&
+      !host.endsWith('.test')
+    ) {
+      return parsed.origin
+    }
+  } catch {
+    // fallback below
+  }
+  return 'https://poderosaagenda.com.br'
+}
+
+const SITE = resolvePublicSiteUrl(env.NEXT_PUBLIC_SITE_URL)
 const EMAIL_FROM = 'Poderosa Agenda <noreply@poderosaagenda.com.br>'
 
 function escapeHtml(value) {

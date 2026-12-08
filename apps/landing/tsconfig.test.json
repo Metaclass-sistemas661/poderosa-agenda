@@ -11,6 +11,7 @@
     "sourceMap": false
   },
   "include": [
+    "src/lib/site-url.ts",
     "src/lib/security/url.ts",
     "src/lib/security/crypto.ts",
     "src/lib/security/headers.ts",
