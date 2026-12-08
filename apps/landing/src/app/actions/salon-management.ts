@@ -285,6 +285,7 @@ export async function enterSalonSupportMode(salonId: string): Promise<ActionResu
     }
 
     const actor = await requireServerSuperadmin()
+    const supabase = await createClient()
     const admin = createAdminClient()
 
     const [{ data: salon, error: salonError }, { data: adminRow }] = await Promise.all([
@@ -293,7 +294,7 @@ export async function enterSalonSupportMode(salonId: string): Promise<ActionResu
         .select('id, name, status, deleted_at')
         .eq('id', idCheck.data)
         .maybeSingle(),
-      admin
+      supabase
         .from('admin_users')
         .select('permissions')
         .eq('user_id', actor.userId)
@@ -322,7 +323,10 @@ export async function enterSalonSupportMode(salonId: string): Promise<ActionResu
       },
     }
 
-    const { error: updateError } = await admin
+    // IMPORTANTE: Usa o cliente SSR autenticado do próprio Super Admin (auth.uid() preenchido),
+    // pois os triggers BEFORE UPDATE em admin_users validam role = 'superadmin' via auth.uid()
+    // (enquanto service_role possui auth.uid() = NULL e é bloqueado por prevent_admin_user_salon_id_change).
+    const { error: updateError } = await supabase
       .from('admin_users')
       .update({
         salon_id: salon.id,
@@ -398,9 +402,10 @@ export async function enterSalonSupportMode(salonId: string): Promise<ActionResu
 export async function exitSalonSupportMode(): Promise<ActionResult> {
   try {
     const actor = await requireServerSuperadmin()
+    const supabase = await createClient()
     const admin = createAdminClient()
 
-    const { data: currentRow } = await admin
+    const { data: currentRow } = await supabase
       .from('admin_users')
       .select('salon_id, permissions')
       .eq('user_id', actor.userId)
@@ -415,7 +420,8 @@ export async function exitSalonSupportMode(): Promise<ActionResult> {
     delete existingPermissions.support_session
 
     const nowIso = new Date().toISOString()
-    const { error: updateError } = await admin
+    // Usa o cliente SSR autenticado do Super Admin para satisfazer auth.uid() nos triggers de admin_users
+    const { error: updateError } = await supabase
       .from('admin_users')
       .update({
         salon_id: null,

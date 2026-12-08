@@ -4,6 +4,7 @@ import { randomInt } from 'node:crypto'
 import { z } from 'zod'
 import { revalidatePath } from 'next/cache'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { createClient } from '@/lib/supabase/server'
 import { requireSalonOwnerOrAdmin, requireServerSuperadmin } from '@/lib/auth/tenant'
 import { AuthorizationError } from '@/lib/auth/authorization'
 import { resend, EMAIL_FROM } from '@/lib/resend'
@@ -211,6 +212,7 @@ export async function updateAdminPanelUser(input: z.input<typeof updateAdminUser
     }
 
     const v = parsed.data
+    const supabase = await createClient()
     const admin = createAdminClient()
 
     const { data: target } = await admin
@@ -227,7 +229,8 @@ export async function updateAdminPanelUser(input: z.input<typeof updateAdminUser
       return { success: false, error: 'Você não pode rebaixar seu próprio papel de Super Admin' }
     }
 
-    const { data: updated, error } = await admin
+    // Usa o cliente SSR autenticado do Super Admin para satisfazer auth.uid() nos triggers BEFORE UPDATE
+    const { data: updated, error } = await supabase
       .from('admin_users')
       .update({
         name: v.name,

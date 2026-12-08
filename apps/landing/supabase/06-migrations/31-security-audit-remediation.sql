@@ -343,6 +343,96 @@ CREATE TRIGGER prevent_admin_user_privilege_tampering_trigger
     FOR EACH ROW
     EXECUTE FUNCTION public.prevent_admin_user_privilege_tampering();
 
+-- Alinha os triggers legados (Migration 05 / 14 / 17) para reconhecer service_role e SQL Editor,
+-- evitando falso bloqueio P0001 quando auth.uid() é NULL em chamadas internas do servidor.
+CREATE OR REPLACE FUNCTION public.prevent_role_escalation()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+    IF auth.role() = 'service_role'
+       OR public.is_superadmin()
+       OR (current_user NOT IN ('anon', 'authenticated') AND auth.uid() IS NULL)
+    THEN
+        RETURN NEW;
+    END IF;
+
+    IF OLD.role IS DISTINCT FROM NEW.role THEN
+        RAISE EXCEPTION 'Permission denied: cannot change role';
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.prevent_admin_user_salon_id_change()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+    IF auth.role() = 'service_role'
+       OR public.is_superadmin()
+       OR (current_user NOT IN ('anon', 'authenticated') AND auth.uid() IS NULL)
+    THEN
+        RETURN NEW;
+    END IF;
+
+    IF OLD.salon_id IS DISTINCT FROM NEW.salon_id THEN
+        RAISE EXCEPTION 'Permission denied: cannot change salon assignment';
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.audit_salon_reassignment_attempts()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+    -- Só registra como tentativa FORBIDDEN se o autor NÃO for superadmin nem service_role
+    IF TG_OP = 'UPDATE'
+       AND OLD.salon_id IS DISTINCT FROM NEW.salon_id
+       AND auth.role() <> 'service_role'
+       AND NOT public.is_superadmin()
+       AND NOT (current_user NOT IN ('anon', 'authenticated') AND auth.uid() IS NULL)
+    THEN
+        INSERT INTO public.audit_logs (
+            operation,
+            user_id,
+            salon_id,
+            target_table,
+            target_id,
+            status,
+            metadata,
+            created_at
+        ) VALUES (
+            'SALON_REASSIGNMENT_ATTEMPT',
+            auth.uid(),
+            OLD.salon_id,
+            'admin_users',
+            NEW.id,
+            'FORBIDDEN',
+            jsonb_build_object(
+                'old_salon_id', OLD.salon_id,
+                'new_salon_id', NEW.salon_id,
+                'user_email', NEW.email,
+                'attempted_by', auth.uid()
+            ),
+            NOW()
+        );
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
 -- ------------------------------------------------------------------------------
 -- 5. SEC-05: POLICIES AS RESTRICTIVE NAS TABELAS OPERACIONAIS DO SALÃO
 -- ------------------------------------------------------------------------------
