@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   checkRateLimit,
   clearRateLimitStore,
+  extractTrustedClientIP,
   resetRateLimit,
 } from '../src/lib/rate-limit/index'
 import { sanitizeLogValue } from '../src/lib/observability/logger'
@@ -53,4 +54,27 @@ test('sanitizeLogValue redacts secrets, PII, embedded bearer tokens and circular
   assert.ok(!sanitized.nested.message.includes('supersecret123'))
   assert.ok(!sanitized.nested.message.includes('xyz123456'))
   assert.equal(sanitized.circular.self, '[CIRCULAR]')
+})
+
+test('extractTrustedClientIP resists spoofed X-Forwarded-For and unverified CF-Connecting-IP', () => {
+  const spoofedHeaders = new Headers({
+    'cf-connecting-ip': '198.51.100.250',
+    'x-real-ip': '198.51.100.251',
+    'x-forwarded-for': '1.1.1.1, 8.8.4.4, 203.0.113.55, 35.191.12.34',
+  })
+
+  // Must ignore client-injected 1.1.1.1 / 8.8.4.4 / cf-connecting-ip and skip GCLB 35.191.12.34
+  assert.equal(extractTrustedClientIP(spoofedHeaders, { trustCloudflare: false }), '203.0.113.55')
+
+  // Explicit hop count override
+  assert.equal(
+    extractTrustedClientIP(spoofedHeaders, { trustCloudflare: false, trustedProxyHops: 2 }),
+    '203.0.113.55'
+  )
+
+  // Explicit Cloudflare mode trusts CF-Connecting-IP
+  assert.equal(
+    extractTrustedClientIP(spoofedHeaders, { trustCloudflare: true }),
+    '198.51.100.250'
+  )
 })

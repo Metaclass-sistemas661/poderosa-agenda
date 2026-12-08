@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { requireSalonAdmin } from '@/lib/auth/tenant'
+import { requireSalonOwnerOrAdmin } from '@/lib/auth/tenant'
 import { AuthorizationError } from '@/lib/auth/authorization'
 import { GoogleCalendarClient } from '@/lib/integrations/calendar/google'
 import { generateSecureToken, signOAuthState } from '@/lib/security/crypto'
@@ -15,7 +15,7 @@ export async function GET(request: Request) {
   const requestedSalonId = url.searchParams.get('salonId') || undefined
 
   try {
-    const tenant = await requireSalonAdmin(requestedSalonId)
+    const tenant = await requireSalonOwnerOrAdmin(requestedSalonId)
     if (!tenant.salonId) {
       return NextResponse.json({ error: 'Salão não identificado para este usuário' }, { status: 400 })
     }

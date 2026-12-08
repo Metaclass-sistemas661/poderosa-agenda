@@ -138,7 +138,7 @@ export function ForcePasswordChangeModal({
 
                 if (rpcError) {
                     console.error('Failed to update must_change_password:', rpcError)
-                    // Non-blocking - password was already changed
+                    throw new Error('Senha atualizada, mas não foi possível confirmar o desbloqueio da conta. Recarregue a página e tente novamente.')
                 }
             }
 

@@ -128,7 +128,7 @@ function SalonLayoutInner({ children }: { children: React.ReactNode }) {
   }, [])
 
   useEffect(() => {
-    if (!user?.salon_id) return
+    if (!user?.salon_id || showPasswordModal) return
 
     // Fetch initial notifications (recent appointments)
     const fetchNotifications = async () => {
@@ -299,7 +299,7 @@ function SalonLayoutInner({ children }: { children: React.ReactNode }) {
       supabase.removeChannel(channel)
       supabase.removeChannel(salonChannel)
     }
-  }, [user?.salon_id, router])
+  }, [user?.salon_id, showPasswordModal, router])
 
   const checkAuth = async () => {
     const isBlockedRoute = pathname?.startsWith('/salon/bloqueado') ?? false
@@ -921,7 +921,7 @@ function SalonLayoutInner({ children }: { children: React.ReactNode }) {
 
         <main data-lenis-prevent className="flex-1 overflow-y-auto px-4 lg:px-0 pb-6">
           <div className="bg-[var(--bg-primary)] lg:bg-transparent lg:rounded-2xl">
-            {user && salon ? (
+            {showPasswordModal ? null : user && salon ? (
               <SalonLayoutContext.Provider value={{
                 salonId: user.salon_id,
                 user: {

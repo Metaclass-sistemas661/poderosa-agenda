@@ -46,13 +46,33 @@ export async function middleware(request: NextRequest) {
   // RATE LIMITING — Applied BEFORE authentication
   // ========================================================================
 
-  // Rate limit for login/auth endpoints (brute-force protection)
-  if (pathname === '/login' || pathname === '/cadastro' || pathname === '/esqueci-senha') {
-    if (request.method === 'POST') {
-      const rateLimitResult = rateLimitMiddleware(request, RATE_LIMIT_PRESETS.AUTH)
-      if (rateLimitResult) {
-        return applySecurityHeadersToResponse(rateLimitResult, { requestId })
-      }
+  // Rate limit for all Next.js Server Actions (POST with Next-Action header)
+  const isServerAction = request.method === 'POST' && request.headers.has('next-action')
+  if (isServerAction) {
+    const preset =
+      pathname === '/login' ||
+      pathname === '/cadastro' ||
+      pathname === '/esqueci-senha' ||
+      pathname === '/redefinir-senha'
+        ? RATE_LIMIT_PRESETS.AUTH
+        : RATE_LIMIT_PRESETS.MUTATIONS
+    const rateLimitResult = rateLimitMiddleware(request, preset)
+    if (rateLimitResult) {
+      return applySecurityHeadersToResponse(rateLimitResult, { requestId })
+    }
+  }
+
+  // Rate limit for login/auth pages (POST brute-force & GET automated scraping protection)
+  if (
+    pathname === '/login' ||
+    pathname === '/cadastro' ||
+    pathname === '/esqueci-senha' ||
+    pathname === '/redefinir-senha'
+  ) {
+    const preset = request.method === 'POST' ? RATE_LIMIT_PRESETS.AUTH : RATE_LIMIT_PRESETS.SEARCH
+    const rateLimitResult = rateLimitMiddleware(request, preset)
+    if (rateLimitResult) {
+      return applySecurityHeadersToResponse(rateLimitResult, { requestId })
     }
   }
 

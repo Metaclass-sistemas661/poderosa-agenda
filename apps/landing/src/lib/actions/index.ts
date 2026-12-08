@@ -54,7 +54,7 @@ export interface ActionContext {
     /** Timestamp de início */
     startTime: number
     /** Supabase client */
-    supabase: ReturnType<typeof createClient>
+    supabase: Awaited<ReturnType<typeof createClient>>
 }
 
 /**
@@ -205,7 +205,7 @@ export function createAction<TInput, TOutput>(
                 tenant,
                 requestId,
                 startTime,
-                supabase: createClient()
+                supabase: await createClient()
             }
 
             // 4. Executar handler
@@ -292,7 +292,7 @@ async function logAuditEvent(event: AuditEvent): Promise<void> {
 
     // Exemplo: Salvar em tabela de audit_logs
     try {
-        const supabase = createClient()
+        const supabase = await createClient()
         const auditData = {
             request_id: event.requestId,
             operation: event.operation,

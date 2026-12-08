@@ -59,7 +59,7 @@ export async function approveAndProvisionSalon(requestId: string): Promise<Provi
         // 1. Authorization: Only superadmins can approve
         await requireServerSuperadmin()
 
-        const supabase = createClient()
+        const supabase = await createClient()
         const supabaseAdmin = createAdminClient()
 
         // 2. Pre-check: Ensure request exists and is pending
@@ -263,7 +263,7 @@ export async function rejectSalonRequest(requestId: string): Promise<ProvisionRe
         }
 
         const actor = await requireServerSuperadmin()
-        const supabase = createClient()
+        const supabase = await createClient()
 
         const { data: request, error: fetchError } = await supabase
             .from('access_requests')
@@ -346,7 +346,7 @@ export async function createSalonManual(salonData: {
             return { success: false, error: parsed.error.issues[0]?.message || 'Dados inválidos' }
         }
 
-        const supabase = createClient()
+        const supabase = await createClient()
         const { data: request, error: reqError } = await supabase
             .from('access_requests')
             .insert({

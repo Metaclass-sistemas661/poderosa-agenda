@@ -5,7 +5,7 @@ import { AuthorizationError, type UserRole } from './authorization'
 import type { Database } from '@/lib/database.types'
 import { isSubscriptionGraceExpired } from '@/lib/subscriptions/asaas-lifecycle'
 
-type SupabaseClient = ReturnType<typeof createClient>
+type SupabaseClient = Awaited<ReturnType<typeof createClient>>
 
 const VALID_ROLES = new Set<UserRole>([
   'superadmin',
@@ -19,6 +19,7 @@ const VALID_ROLES = new Set<UserRole>([
   'employee',
 ])
 
+const SALON_OWNER_OR_ADMIN_ROLES = new Set<UserRole>(['superadmin', 'owner', 'admin'])
 const SALON_ADMIN_ROLES = new Set<UserRole>(['superadmin', 'owner', 'admin', 'manager'])
 
 export interface TenantContext {
@@ -28,6 +29,7 @@ export interface TenantContext {
   userRole: UserRole
   userName: string
   userEmail: string
+  isOwner: boolean
 }
 
 interface AdminUserData {
@@ -37,6 +39,8 @@ interface AdminUserData {
   role: string
   name: string
   email: string
+  permissions: Record<string, unknown> | null
+  must_change_password: boolean
   salons: {
     id: string
     name: string
@@ -52,7 +56,7 @@ interface AdminUserData {
  * Never trusts client-supplied tenant IDs or roles.
  */
 export async function getTrustedTenantContext(): Promise<TenantContext> {
-  const supabase = createClient()
+  const supabase = await createClient()
   const {
     data: { user },
     error: authError,
@@ -72,6 +76,8 @@ export async function getTrustedTenantContext(): Promise<TenantContext> {
         role,
         name,
         email,
+        permissions,
+        must_change_password,
         salons:salon_id (
           *
         )
@@ -84,6 +90,7 @@ export async function getTrustedTenantContext(): Promise<TenantContext> {
     throw new AuthorizationError('User has no tenant access', 'NO_TENANT')
   }
 
+  const rawData = data as Record<string, unknown>
   const adminUser: AdminUserData = {
     id: data.id,
     user_id: data.user_id,
@@ -91,6 +98,11 @@ export async function getTrustedTenantContext(): Promise<TenantContext> {
     role: data.role,
     name: data.name,
     email: data.email,
+    permissions:
+      rawData.permissions && typeof rawData.permissions === 'object' && !Array.isArray(rawData.permissions)
+        ? (rawData.permissions as Record<string, unknown>)
+        : null,
+    must_change_password: rawData.must_change_password === true,
     salons:
       data.salons && typeof data.salons === 'object' && !Array.isArray(data.salons)
         ? (data.salons as AdminUserData['salons'])
@@ -101,6 +113,13 @@ export async function getTrustedTenantContext(): Promise<TenantContext> {
     throw new AuthorizationError('Invalid user role assigned', 'FORBIDDEN')
   }
 
+  if (adminUser.must_change_password) {
+    throw new AuthorizationError(
+      'Troca obrigatória de senha pendente antes de acessar o sistema',
+      'PASSWORD_CHANGE_REQUIRED'
+    )
+  }
+
   const userRole = adminUser.role as UserRole
 
   if (!adminUser.salon_id && userRole !== 'superadmin') {
@@ -109,14 +128,18 @@ export async function getTrustedTenantContext(): Promise<TenantContext> {
 
   if (
     userRole !== 'superadmin' &&
-    ((adminUser.salons?.status && adminUser.salons.status !== 'active') ||
+    (!adminUser.salons ||
+      Boolean(adminUser.salons.deleted_at) ||
+      (adminUser.salons.status && adminUser.salons.status !== 'active') ||
       isSubscriptionGraceExpired(
-        adminUser.salons?.subscription_status,
-        adminUser.salons?.subscription_grace_until
+        adminUser.salons.subscription_status,
+        adminUser.salons.subscription_grace_until
       ))
   ) {
     throw new AuthorizationError('Salon is inactive or suspended', 'SALON_BLOCKED')
   }
+
+  const isOwner = userRole === 'owner' || adminUser.permissions?.owner === true
 
   return {
     salonId: adminUser.salon_id || '',
@@ -125,6 +148,7 @@ export async function getTrustedTenantContext(): Promise<TenantContext> {
     userRole,
     userName: adminUser.name,
     userEmail: adminUser.email,
+    isOwner,
   }
 }
 
@@ -143,6 +167,25 @@ export async function requireServerSuperadmin(): Promise<TenantContext> {
   const context = await getTrustedTenantContext()
   if (context.userRole !== 'superadmin') {
     throw new AuthorizationError('FORBIDDEN: superadmin role required', 'FORBIDDEN')
+  }
+  return context
+}
+
+/**
+ * Validates that the caller is an owner, salon admin, or platform superadmin
+ * (excludes managers from critical team/credential/webhook administration).
+ */
+export async function requireSalonOwnerOrAdmin(requestedSalonId?: string): Promise<TenantContext> {
+  const context = await getTrustedTenantContext()
+  if (!SALON_OWNER_OR_ADMIN_ROLES.has(context.userRole)) {
+    throw new AuthorizationError('FORBIDDEN: owner or admin role required', 'FORBIDDEN')
+  }
+  if (
+    requestedSalonId &&
+    context.userRole !== 'superadmin' &&
+    context.salonId !== requestedSalonId
+  ) {
+    throw new AuthorizationError('Access denied: salon_id does not match user tenant', 'TENANT_MISMATCH')
   }
   return context
 }
@@ -180,7 +223,7 @@ export async function createTenantScopedClient(): Promise<{
   supabase: SupabaseClient
   salonId: string
 }> {
-  const supabase = createClient()
+  const supabase = await createClient()
   const salonId = await getTrustedSalonId()
   return { supabase, salonId }
 }
@@ -216,7 +259,7 @@ export async function insertWithTenant<
     }
   }
 
-  const supabase = createClient()
+  const supabase = await createClient()
   const insertData = {
     ...data,
     salon_id: salonId,
@@ -254,7 +297,7 @@ export async function updateWithTenant<
     }
   }
 
-  const supabase = createClient()
+  const supabase = await createClient()
   const updateData = {
     ...data,
     updated_at: new Date().toISOString(),
@@ -289,7 +332,7 @@ export async function deleteWithTenant<TableName extends keyof Database['public'
     }
   }
 
-  const supabase = createClient()
+  const supabase = await createClient()
   const { error } = await supabase.from(tableName).delete().eq('id', id).eq('salon_id', salonId)
 
   return {

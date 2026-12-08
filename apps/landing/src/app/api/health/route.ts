@@ -22,7 +22,7 @@ export async function GET() {
   }
 
   try {
-    const supabase = createClient()
+    const supabase = await createClient()
     // Sem `head: true`: respostas HEAD suprimem o corpo e ocultam `error.code` (ex.: 42501).
     const { error } = await supabase
       .from('salons')

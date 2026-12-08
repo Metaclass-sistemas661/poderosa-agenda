@@ -765,7 +765,8 @@ export async function processAsaasWebhookEvent(params: {
       email: accessRequest.email,
       password: tempPassword,
       email_confirm: true,
-      user_metadata: { name: accessRequest.owner_name, role: 'admin' },
+      user_metadata: { name: accessRequest.owner_name },
+      app_metadata: { role: 'admin' },
     })
 
     if (data?.user) {

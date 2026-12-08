@@ -3,6 +3,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { safeEqual, sha256Hex } from '@/lib/security/crypto'
 import { log } from '@/lib/observability/logger'
 import { getClientIP, rateLimit } from '@/lib/rate-limit'
+import { isSubscriptionGraceExpired } from '@/lib/subscriptions/asaas-lifecycle'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -13,50 +14,35 @@ async function resolveSalonIdFromApiKey(token: string): Promise<string | null> {
   const admin = createAdminClient()
   const tokenHash = sha256Hex(token)
 
-  // 1. Busca direta via SHA-256 armazenado em metadata.token_hash
+  // Busca exclusivamente via SHA-256 indexado em metadata.token_hash (elimina DoS por loop PGP)
   const { data: hashedCredential, error: hashError } = await admin
     .from('integration_credentials')
-    .select('salon_id, metadata')
+    .select('salon_id, expires_at, metadata')
     .eq('credential_type', 'api_key')
     .contains('metadata', { token_hash: tokenHash })
     .limit(1)
     .maybeSingle()
 
-  if (!hashError && hashedCredential?.salon_id) {
-    return hashedCredential.salon_id
-  }
-
-  // 2. Fallback seguro apenas para credenciais antigas sem token_hash, se chave mestra estiver configurada
-  const encryptionKey = process.env.CREDENTIALS_ENCRYPTION_KEY || process.env.ENCRYPTION_KEY
-  if (!encryptionKey) {
+  if (hashError || !hashedCredential?.salon_id) {
     return null
   }
 
-  const { data: legacyCredentials } = await admin
-    .from('integration_credentials')
-    .select('salon_id, encrypted_token, metadata')
-    .eq('credential_type', 'api_key')
-    .limit(50)
+  const storedHash =
+    hashedCredential.metadata &&
+    typeof hashedCredential.metadata === 'object' &&
+    !Array.isArray(hashedCredential.metadata)
+      ? (hashedCredential.metadata as Record<string, unknown>).token_hash
+      : null
 
-  if (!legacyCredentials || legacyCredentials.length === 0) {
+  if (typeof storedHash !== 'string' || !safeEqual(storedHash, tokenHash)) {
     return null
   }
 
-  for (const cred of legacyCredentials) {
-    const meta = cred.metadata as Record<string, unknown> | null
-    if (meta && typeof meta.token_hash === 'string') continue
-
-    const { data: decrypted } = await admin.rpc('decrypt_secret', {
-      p_encrypted: cred.encrypted_token,
-      p_key: encryptionKey,
-    })
-
-    if (typeof decrypted === 'string' && decrypted.length > 0 && safeEqual(decrypted, token)) {
-      return cred.salon_id
-    }
+  if (hashedCredential.expires_at && Date.parse(hashedCredential.expires_at) <= Date.now()) {
+    return null
   }
 
-  return null
+  return hashedCredential.salon_id
 }
 
 // Endpoint público autenticado via API Key por tenant para integração ERP
@@ -107,6 +93,30 @@ export async function GET(request: NextRequest) {
   }
 
   const admin = createAdminClient()
+
+  // Verifica status de ciclo de vida e assinatura do salão (SEC-05)
+  const { data: salon, error: salonError } = await admin
+    .from('salons')
+    .select('id, status, deleted_at, subscription_status, subscription_grace_until')
+    .eq('id', salonId)
+    .maybeSingle()
+
+  if (
+    salonError ||
+    !salon ||
+    Boolean(salon.deleted_at) ||
+    salon.status !== 'active' ||
+    isSubscriptionGraceExpired(salon.subscription_status, salon.subscription_grace_until)
+  ) {
+    log.securityEvent('Blocked API v1 access for suspended or overdue salon', 'medium', {
+      salonId,
+      ip,
+    })
+    return NextResponse.json(
+      { error: 'Salon account is inactive, suspended, or overdue' },
+      { status: 403 }
+    )
+  }
 
   let query = admin
     .from('appointments')

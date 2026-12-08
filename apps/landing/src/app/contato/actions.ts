@@ -16,6 +16,7 @@
 import { z } from 'zod'
 import crypto from 'node:crypto'
 import { headers } from 'next/headers'
+import { extractTrustedClientIP } from '@/lib/rate-limit'
 import { createClient } from '@supabase/supabase-js'
 import { render } from '@react-email/render'
 import { resend, EMAIL_FROM } from '@/lib/resend'
@@ -112,24 +113,7 @@ const ContactFormSchema = z.object({
 
 async function getClientIP(): Promise<string> {
   const headersList = await headers()
-
-  // Ordem de prioridade
-  const forwardedFor = headersList.get('x-forwarded-for')
-  if (forwardedFor) {
-    return forwardedFor.split(',')[0].trim()
-  }
-
-  const realIP = headersList.get('x-real-ip')
-  if (realIP) {
-    return realIP
-  }
-
-  const cfIP = headersList.get('cf-connecting-ip')
-  if (cfIP) {
-    return cfIP
-  }
-
-  return '127.0.0.1'
+  return extractTrustedClientIP(headersList)
 }
 
 // ============================================================================

@@ -1,6 +1,6 @@
 'use client'
 
-import { redirect } from 'next/navigation'
+import { redirect, useParams } from 'next/navigation'
 import Link from 'next/link'
 import { ArrowLeft, ChevronRight, Lightbulb, Info, FileText, Home } from 'lucide-react'
 import { Header } from '@/components/layout/Header'
@@ -13,24 +13,23 @@ import {
 } from '@/content/help'
 import { motion } from 'framer-motion'
 
-interface ArticlePageProps {
-  params: { categoria: string; artigo: string }
-}
-
-export default function HelpArticlePage({ params }: ArticlePageProps) {
-  const category = getCategoryBySlug(params.categoria)
-  const article = getArticleBySlug(params.categoria, params.artigo)
+export default function HelpArticlePage() {
+  const routeParams = useParams<{ categoria: string; artigo: string }>()
+  const categoriaSlug = typeof routeParams?.categoria === 'string' ? routeParams.categoria : ''
+  const artigoSlug = typeof routeParams?.artigo === 'string' ? routeParams.artigo : ''
+  const category = getCategoryBySlug(categoriaSlug)
+  const article = getArticleBySlug(categoriaSlug, artigoSlug)
 
   if (!category) {
     redirect('/ajuda')
   }
 
   if (!article) {
-    redirect(`/ajuda/${params.categoria}`)
+    redirect(`/ajuda/${categoriaSlug}`)
   }
 
   const relatedArticles = getRelatedArticles(article)
-  const categoryArticles = getArticlesByCategory(params.categoria)
+  const categoryArticles = getArticlesByCategory(categoriaSlug)
   const currentIndex = categoryArticles.findIndex((a) => a.slug === article.slug)
   const prevArticle = currentIndex > 0 ? categoryArticles[currentIndex - 1] : null
   const nextArticle = currentIndex < categoryArticles.length - 1 ? categoryArticles[currentIndex + 1] : null
@@ -53,7 +52,7 @@ export default function HelpArticlePage({ params }: ArticlePageProps) {
                 Ajuda
               </Link>
               <ChevronRight className="w-4 h-4 text-slate-300" />
-              <Link href={`/ajuda/${params.categoria}`} className="hover:text-primary-600 transition-colors">
+              <Link href={`/ajuda/${categoriaSlug}`} className="hover:text-primary-600 transition-colors">
                 {category.title}
               </Link>
               <ChevronRight className="w-4 h-4 text-slate-300" />
@@ -66,7 +65,7 @@ export default function HelpArticlePage({ params }: ArticlePageProps) {
         <section className="pt-8 px-6">
           <div className="max-w-3xl mx-auto">
             <Link
-              href={`/ajuda/${params.categoria}`}
+              href={`/ajuda/${categoriaSlug}`}
               className="inline-flex items-center gap-2 text-sm text-slate-500 hover:text-primary-600 font-semibold transition-colors bg-white px-4 py-2 rounded-full shadow-sm border border-slate-200"
             >
               <ArrowLeft className="w-4 h-4" />
@@ -166,7 +165,7 @@ export default function HelpArticlePage({ params }: ArticlePageProps) {
             <div className="grid sm:grid-cols-2 gap-4">
               {prevArticle ? (
                 <Link
-                  href={`/ajuda/${params.categoria}/${prevArticle.slug}`}
+                  href={`/ajuda/${categoriaSlug}/${prevArticle.slug}`}
                   className="group flex flex-col p-5 rounded-2xl border border-slate-200 bg-white hover:border-primary-300 hover:shadow-md transition-all text-left"
                 >
                   <span className="text-sm font-medium text-slate-400 mb-2 flex items-center gap-1">
@@ -180,7 +179,7 @@ export default function HelpArticlePage({ params }: ArticlePageProps) {
               
               {nextArticle && (
                 <Link
-                  href={`/ajuda/${params.categoria}/${nextArticle.slug}`}
+                  href={`/ajuda/${categoriaSlug}/${nextArticle.slug}`}
                   className="group flex flex-col p-5 rounded-2xl border border-slate-200 bg-white hover:border-primary-300 hover:shadow-md transition-all text-right items-end"
                 >
                   <span className="text-sm font-medium text-slate-400 mb-2 flex items-center gap-1">

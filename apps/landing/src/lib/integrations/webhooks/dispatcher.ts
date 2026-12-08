@@ -2,7 +2,7 @@ import crypto from 'node:crypto'
 import type { Json } from '@/lib/database.types'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getCredentialsEncryptionKey } from '@/lib/security/crypto'
-import { validateWebhookDestinationWithDns } from '@/lib/security/url'
+import { postPinnedWebhookJson, validateWebhookDestinationWithDns } from '@/lib/security/url'
 import { log } from '@/lib/observability/logger'
 
 export interface WebhookPayload {
@@ -73,15 +73,16 @@ export class WebhookDispatcher {
           .update(payloadString)
           .digest('hex')
 
-        const response = await fetch(destinationCheck.url.toString(), {
-          method: 'POST',
+        const response = await postPinnedWebhookJson({
+          url: destinationCheck.url,
+          pinnedAddress: destinationCheck.resolvedAddresses[0],
           headers: {
             'Content-Type': 'application/json',
+            'User-Agent': 'PoderosaAgenda-Webhooks/1.0',
             'Poderosa-Signature': `sha256=${signature}`,
           },
           body: payloadString,
-          redirect: 'manual',
-          signal: AbortSignal.timeout(5000),
+          timeoutMs: 5000,
         })
 
         httpStatus = response.status
@@ -89,7 +90,7 @@ export class WebhookDispatcher {
         if (response.ok) {
           status = 'success'
         } else {
-          errorMessage = (await response.text()).slice(0, 500)
+          errorMessage = response.bodyPreview
           throw new Error(`Webhook responded with status ${response.status}`)
         }
       } catch (err) {

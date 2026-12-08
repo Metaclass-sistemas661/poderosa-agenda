@@ -318,13 +318,138 @@ export function checkRateLimit(
 // MIDDLEWARE HELPERS
 // ============================================================================
 
-const SAFE_IP_PATTERN = /^[a-fA-F0-9.:%]{3,45}$/
+const SAFE_IP_PATTERN = /^[a-fA-F0-9.:]{3,45}$/
+
+function parseIPv4Octets(ip: string): [number, number, number, number] | null {
+    const parts = ip.split('.')
+    if (parts.length !== 4) return null
+    const nums: number[] = []
+    for (const part of parts) {
+        if (!/^\d{1,3}$/.test(part)) return null
+        const n = Number(part)
+        if (Number.isNaN(n) || n < 0 || n > 255) return null
+        nums.push(n)
+    }
+    return [nums[0], nums[1], nums[2], nums[3]]
+}
+
+function isValidCandidateIP(ip: string): boolean {
+    if (!SAFE_IP_PATTERN.test(ip)) return false
+    if (ip.includes('.')) {
+        if (!ip.includes(':')) return parseIPv4Octets(ip) !== null
+        // IPv4-mapped IPv6 e.g. ::ffff:127.0.0.1
+        const idx = ip.lastIndexOf(':')
+        return idx > 0 && parseIPv4Octets(ip.slice(idx + 1)) !== null
+    }
+    // IPv6 syntax check (Edge-runtime safe, no node:net dependency)
+    if (!ip.includes(':')) return false
+    const dc = ip.split('::')
+    if (dc.length > 2) return false
+    const groups = ip.split(':').filter(Boolean)
+    return groups.length <= 8 && groups.every((g) => /^[0-9a-fA-F]{1,4}$/.test(g))
+}
 
 function normalizeCandidateIP(raw: string | null | undefined): string | null {
     if (!raw) return null
-    const trimmed = raw.trim()
-    if (!SAFE_IP_PATTERN.test(trimmed)) return null
-    return trimmed
+    let trimmed = raw.trim().replace(/^\[|\]$/g, '')
+    // Strip optional :port on IPv4 values like "203.0.113.10:54321"
+    const ipv4WithPort = /^(\d{1,3}(?:\.\d{1,3}){3}):\d{1,5}$/.exec(trimmed)
+    if (ipv4WithPort) {
+        trimmed = ipv4WithPort[1]
+    }
+    const percentIdx = trimmed.indexOf('%')
+    if (percentIdx !== -1) {
+        trimmed = trimmed.slice(0, percentIdx)
+    }
+    if (!isValidCandidateIP(trimmed)) return null
+    return trimmed.toLowerCase()
+}
+
+/**
+ * Identifies internal reverse-proxy / Google Cloud Load Balancer (GFE) hops
+ * when walking X-Forwarded-For from right to left.
+ */
+function isTrustedProxyHopIP(ip: string): boolean {
+    let v4 = parseIPv4Octets(ip)
+    if (!v4 && ip.startsWith('::ffff:')) {
+        v4 = parseIPv4Octets(ip.slice('::ffff:'.length))
+    }
+    if (v4) {
+        const [a, b] = v4
+        if (a === 10 || a === 127 || a === 0) return true
+        if (a === 169 && b === 254) return true
+        if (a === 172 && b >= 16 && b <= 31) return true
+        if (a === 192 && b === 168) return true
+        if (a === 100 && b >= 64 && b <= 127) return true
+        // Google Cloud External Load Balancer / GFE proxy ranges (35.191.0.0/16, 130.211.0.0/22)
+        if (a === 35 && b === 191) return true
+        if (a === 130 && b >= 211 && b <= 214) return true
+        return false
+    }
+    return (
+        ip === '::1' ||
+        ip === '::' ||
+        ip.startsWith('fe80:') ||
+        ip.startsWith('fc') ||
+        ip.startsWith('fd')
+    )
+}
+
+/**
+ * Extrai o IP confiável do cliente a partir de Headers HTTP de forma resistente a spoofing:
+ * - Ignora cabeçalhos falsificáveis (CF-Connecting-IP / X-Real-IP) exceto quando explicitamente atrás da Cloudflare.
+ * - Percorre X-Forwarded-For da direita para a esquerda (posição anexada pelo Load Balancer / Cloud Run),
+ *   descartando valores injetados pelo cliente no início da lista.
+ */
+export function extractTrustedClientIP(
+    headers: Pick<Headers, 'get'>,
+    options?: { trustedProxyHops?: number; trustCloudflare?: boolean }
+): string {
+    const trustCloudflare =
+        options?.trustCloudflare ?? process.env.TRUST_CLOUDFLARE_HEADERS === 'true'
+
+    if (trustCloudflare) {
+        const cfConnectingIP = normalizeCandidateIP(headers.get('cf-connecting-ip'))
+        if (cfConnectingIP) return cfConnectingIP
+    }
+
+    const forwardedFor = headers.get('x-forwarded-for')
+    if (forwardedFor) {
+        const candidates = forwardedFor
+            .split(',')
+            .map((part) => normalizeCandidateIP(part))
+            .filter((ip): ip is string => ip !== null)
+
+        if (candidates.length > 0) {
+            const configuredHops =
+                options?.trustedProxyHops ??
+                (process.env.TRUSTED_PROXY_HOPS
+                    ? Number.parseInt(process.env.TRUSTED_PROXY_HOPS, 10)
+                    : Number.NaN)
+
+            if (Number.isFinite(configuredHops) && configuredHops >= 1) {
+                const idx = Math.max(0, candidates.length - configuredHops)
+                return candidates[idx]
+            }
+
+            // Walk right-to-left: return the rightmost public client IP appended before internal LB/GFE hops
+            for (let i = candidates.length - 1; i >= 0; i--) {
+                if (!isTrustedProxyHopIP(candidates[i])) {
+                    return candidates[i]
+                }
+            }
+
+            // Fallback (local dev / private network): rightmost valid IP
+            return candidates[candidates.length - 1]
+        }
+    }
+
+    if (process.env.NODE_ENV !== 'production') {
+        const realIP = normalizeCandidateIP(headers.get('x-real-ip'))
+        if (realIP) return realIP
+    }
+
+    return '127.0.0.1'
 }
 
 /**
@@ -334,19 +459,7 @@ export function getClientIP(request: NextRequest): string {
     const directIP = normalizeCandidateIP((request as { ip?: string }).ip)
     if (directIP) return directIP
 
-    const cfConnectingIP = normalizeCandidateIP(request.headers.get('cf-connecting-ip'))
-    if (cfConnectingIP) return cfConnectingIP
-
-    const forwardedFor = request.headers.get('x-forwarded-for')
-    if (forwardedFor) {
-        const firstForwarded = normalizeCandidateIP(forwardedFor.split(',')[0])
-        if (firstForwarded) return firstForwarded
-    }
-
-    const realIP = normalizeCandidateIP(request.headers.get('x-real-ip'))
-    if (realIP) return realIP
-
-    return '127.0.0.1'
+    return extractTrustedClientIP(request.headers)
 }
 
 /**

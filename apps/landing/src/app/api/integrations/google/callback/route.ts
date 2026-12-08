@@ -3,7 +3,7 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { GoogleCalendarClient } from '@/lib/integrations/calendar/google'
 import { getCredentialsEncryptionKey, safeEqual, verifyOAuthState } from '@/lib/security/crypto'
-import { validateTenantAccess } from '@/lib/auth/tenant'
+import { requireSalonOwnerOrAdmin } from '@/lib/auth/tenant'
 import { log } from '@/lib/observability/logger'
 
 export const runtime = 'nodejs'
@@ -47,7 +47,7 @@ export async function GET(request: NextRequest) {
   }
 
   // 2. Verificar que a sessão atual pertence ao usuário que iniciou o fluxo e tem acesso ao tenant
-  const supabase = createClient()
+  const supabase = await createClient()
   const { data: { user }, error: userError } = await supabase.auth.getUser()
 
   if (userError || !user || user.id !== parsedState.userId) {
@@ -58,8 +58,9 @@ export async function GET(request: NextRequest) {
     return redirectToIntegrations(request, 'error=session_mismatch')
   }
 
-  const hasAccess = await validateTenantAccess(parsedState.salonId)
-  if (!hasAccess) {
+  try {
+    await requireSalonOwnerOrAdmin(parsedState.salonId)
+  } catch {
     log.securityEvent('Unauthorized tenant access in Google OAuth callback', 'critical', {
       salonId: parsedState.salonId,
       userId: user.id,

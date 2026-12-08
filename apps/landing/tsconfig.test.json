@@ -13,6 +13,8 @@
   "include": [
     "src/lib/security/url.ts",
     "src/lib/security/crypto.ts",
+    "src/lib/security/headers.ts",
+    "src/lib/security/headers-core.js",
     "src/lib/search/security.ts",
     "src/lib/observability/logger.ts",
     "src/lib/rate-limit/index.ts",

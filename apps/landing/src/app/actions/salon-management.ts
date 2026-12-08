@@ -106,7 +106,7 @@ export async function changeSalonStatus(
     }
 
     const actor = await requireServerSuperadmin()
-    const supabase = createClient()
+    const supabase = await createClient()
 
     const { data, error } = await supabase.rpc('change_salon_status', {
       p_salon_id: idCheck.data,
@@ -140,7 +140,7 @@ export async function deleteSalon(salonId: string, reason?: string): Promise<Act
     }
 
     const actor = await requireServerSuperadmin()
-    const supabase = createClient()
+    const supabase = await createClient()
 
     const { data, error } = await supabase.rpc('soft_delete_salon', {
       p_salon_id: idCheck.data,
@@ -171,7 +171,7 @@ export async function restoreSalon(salonId: string): Promise<ActionResult> {
     }
 
     const actor = await requireServerSuperadmin()
-    const supabase = createClient()
+    const supabase = await createClient()
 
     const { data, error } = await supabase.rpc('restore_deleted_salon', {
       p_salon_id: idCheck.data,
@@ -225,7 +225,7 @@ export async function updateSalonDetails(
     }
 
     const actor = await requireServerSuperadmin()
-    const supabase = createClient()
+    const supabase = await createClient()
     const v = parsedData.data
 
     const { data: result, error } = await supabase.rpc('update_salon_details', {

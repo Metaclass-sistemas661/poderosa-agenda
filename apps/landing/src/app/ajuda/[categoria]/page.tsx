@@ -1,6 +1,6 @@
 'use client'
 
-import { redirect } from 'next/navigation'
+import { redirect, useParams } from 'next/navigation'
 import Link from 'next/link'
 import { ChevronRight, FileText, ArrowLeft, Home } from 'lucide-react'
 import { Header } from '@/components/layout/Header'
@@ -13,18 +13,16 @@ import {
 } from '@/content/help'
 import { motion } from 'framer-motion'
 
-interface CategoryPageProps {
-  params: { categoria: string }
-}
-
-export default function HelpCategoryPage({ params }: CategoryPageProps) {
-  const category = getCategoryBySlug(params.categoria)
+export default function HelpCategoryPage() {
+  const routeParams = useParams<{ categoria: string }>()
+  const categoriaSlug = typeof routeParams?.categoria === 'string' ? routeParams.categoria : ''
+  const category = getCategoryBySlug(categoriaSlug)
 
   if (!category) {
     redirect('/ajuda')
   }
 
-  const articles = getArticlesByCategory(params.categoria)
+  const articles = getArticlesByCategory(categoriaSlug)
   const Icon = category.icon
 
   return (
@@ -98,7 +96,7 @@ export default function HelpCategoryPage({ params }: CategoryPageProps) {
                   transition={{ delay: index * 0.05 }}
                 >
                   <Link
-                    href={`/ajuda/${params.categoria}/${article.slug}`}
+                    href={`/ajuda/${categoriaSlug}/${article.slug}`}
                     className="group flex items-start gap-5 p-6 rounded-2xl border border-slate-200 bg-white hover:border-primary-200 hover:shadow-lg hover:shadow-primary-500/5 transition-all duration-300"
                   >
                     <div className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-xl bg-slate-50 text-slate-400 group-hover:bg-primary-50 group-hover:text-primary-500 transition-all">
@@ -132,7 +130,7 @@ export default function HelpCategoryPage({ params }: CategoryPageProps) {
             <h2 className="text-xl font-bold text-slate-900 mb-6">Explore outras categorias</h2>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
               {getHelpCategories()
-                .filter((cat) => cat.slug !== params.categoria)
+                .filter((cat) => cat.slug !== categoriaSlug)
                 .slice(0, 4)
                 .map((cat) => {
                   const CatIcon = cat.icon

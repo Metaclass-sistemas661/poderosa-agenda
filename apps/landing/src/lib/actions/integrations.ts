@@ -2,8 +2,8 @@
 
 import { z } from 'zod'
 import { revalidatePath } from 'next/cache'
-import { createClient } from '@/lib/supabase/server'
-import { requireSalonAdmin } from '@/lib/auth/tenant'
+import { createAdminClient } from '@/lib/supabase/admin'
+import { requireSalonOwnerOrAdmin } from '@/lib/auth/tenant'
 import { AuthorizationError } from '@/lib/auth/authorization'
 import { generateSecureToken, getCredentialsEncryptionKey, sha256Hex } from '@/lib/security/crypto'
 import { validateWebhookDestinationWithDns } from '@/lib/security/url'
@@ -39,7 +39,7 @@ export async function saveIntegrationCredential(
       return { success: false, error: parsed.error.issues[0]?.message || 'Dados inválidos' }
     }
 
-    const tenant = await requireSalonAdmin(parsed.data.salonId)
+    const tenant = await requireSalonOwnerOrAdmin(parsed.data.salonId)
     const targetSalonId = tenant.salonId || parsed.data.salonId
     const encryptionKey = getCredentialsEncryptionKey()
 
@@ -48,8 +48,8 @@ export async function saveIntegrationCredential(
       ...(parsed.data.credentialType === 'api_key' ? { token_hash: sha256Hex(parsed.data.token) } : {}),
     }
 
-    const supabase = createClient()
-    const { data, error } = await supabase.rpc('upsert_integration_credential', {
+    const admin = createAdminClient()
+    const { data, error } = await admin.rpc('upsert_integration_credential', {
       p_salon_id: targetSalonId,
       p_provider: parsed.data.provider,
       p_credential_type: parsed.data.credentialType,
@@ -85,7 +85,7 @@ export async function saveWebhookOutbound(
       return { success: false, error: parsed.error.issues[0]?.message || 'Dados inválidos' }
     }
 
-    const tenant = await requireSalonAdmin(parsed.data.salonId)
+    const tenant = await requireSalonOwnerOrAdmin(parsed.data.salonId)
     const targetSalonId = tenant.salonId || parsed.data.salonId
 
     const urlCheck = await validateWebhookDestinationWithDns(parsed.data.url)
@@ -96,8 +96,8 @@ export async function saveWebhookOutbound(
     const encryptionKey = getCredentialsEncryptionKey()
     const generatedSecret = generateSecureToken('whsec_', 24)
 
-    const supabase = createClient()
-    const { data, error } = await supabase.rpc('upsert_webhook_outbound', {
+    const admin = createAdminClient()
+    const { data, error } = await admin.rpc('upsert_webhook_outbound', {
       p_salon_id: targetSalonId,
       p_url: urlCheck.url.toString(),
       p_events: parsed.data.events,

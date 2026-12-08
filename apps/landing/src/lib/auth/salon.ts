@@ -6,6 +6,7 @@
  */
 
 import { createClient } from '@/lib/supabase/server'
+import { isSubscriptionGraceExpired } from '@/lib/subscriptions/asaas-lifecycle'
 import { redirect } from 'next/navigation'
 import { cache } from 'react'
 
@@ -29,24 +30,8 @@ export interface SalonContext {
  * ```
  */
 export const getSalonId = cache(async (): Promise<string> => {
-    const supabase = createClient()
-    const { data: { user } } = await supabase.auth.getUser()
-
-    if (!user) {
-        redirect('/login')
-    }
-
-    const { data: adminUser, error } = await supabase
-        .from('admin_users')
-        .select('salon_id')
-        .eq('user_id', user.id)
-        .single()
-
-    if (error || !adminUser?.salon_id) {
-        redirect('/login')
-    }
-
-    return adminUser.salon_id
+    const context = await getSalonContext()
+    return context.salonId
 })
 
 /**
@@ -64,7 +49,7 @@ export const getSalonId = cache(async (): Promise<string> => {
  * ```
  */
 export const getSalonContext = cache(async (): Promise<SalonContext> => {
-    const supabase = createClient()
+    const supabase = await createClient()
     const { data: { user } } = await supabase.auth.getUser()
 
     if (!user) {
@@ -73,12 +58,47 @@ export const getSalonContext = cache(async (): Promise<SalonContext> => {
 
     const { data: adminUser, error } = await supabase
         .from('admin_users')
-        .select('salon_id, role, email')
+        .select('salon_id, role, email, must_change_password, salons:salon_id(name, status, deleted_at, subscription_status, subscription_grace_until)')
         .eq('user_id', user.id)
         .single()
 
     if (error || !adminUser?.salon_id) {
         redirect('/login')
+    }
+
+    const rawAdmin = adminUser as Record<string, unknown>
+    const salon =
+        rawAdmin.salons && typeof rawAdmin.salons === 'object' && !Array.isArray(rawAdmin.salons)
+            ? (rawAdmin.salons as {
+                  name?: string
+                  status?: string | null
+                  deleted_at?: string | null
+                  subscription_status?: string | null
+                  subscription_grace_until?: string | null
+              })
+            : null
+
+    const graceExpired = isSubscriptionGraceExpired(
+        salon?.subscription_status,
+        salon?.subscription_grace_until
+    )
+
+    if (
+        adminUser.role !== 'superadmin' &&
+        (!salon ||
+            Boolean(salon.deleted_at) ||
+            salon.status === 'inactive' ||
+            salon.status === 'suspended' ||
+            graceExpired)
+    ) {
+        const reason = !salon || salon.deleted_at
+            ? 'SALON_DELETED'
+            : graceExpired
+            ? 'PAYMENT_OVERDUE'
+            : salon.status === 'inactive'
+            ? 'SALON_INACTIVE'
+            : 'SALON_SUSPENDED'
+        redirect(`/salon/bloqueado?reason=${reason}&salon=${encodeURIComponent(salon?.name || '')}`)
     }
 
     return {
@@ -119,8 +139,12 @@ export async function verifySalonAccess(salonId: string): Promise<boolean> {
  * @returns Salon data or null
  */
 export async function getSalonDetails(salonId?: string) {
-    const supabase = createClient()
-    const targetSalonId = salonId || await getSalonId()
+    const supabase = await createClient()
+    const userSalonId = await getSalonId()
+    const targetSalonId = salonId || userSalonId
+    if (targetSalonId !== userSalonId) {
+        return null
+    }
 
     const { data, error } = await supabase
         .from('salons')

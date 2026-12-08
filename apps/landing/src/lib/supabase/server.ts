@@ -1,19 +1,19 @@
 /**
- * Supabase Server Client
- * 
+ * Supabase Server Client (Next.js 15 Async Dynamic APIs compatible)
+ *
  * For use in:
  * - API Routes
  * - Server Actions
  * - Server Components
- * 
+ *
  * Uses @supabase/ssr for cookie-based sessions
  */
 
 import { createServerClient, type CookieOptions } from '@supabase/ssr'
 import { cookies } from 'next/headers'
 
-export function createClient() {
-    const cookieStore = cookies()
+export async function createClient() {
+    const cookieStore = await cookies()
 
     return createServerClient(
         process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -26,19 +26,17 @@ export function createClient() {
                 set(name: string, value: string, options: CookieOptions) {
                     try {
                         cookieStore.set({ name, value, ...options })
-                    } catch (error) {
+                    } catch {
                         // The `set` method was called from a Server Component.
-                        // This can be ignored if you have middleware refreshing
-                        // user sessions.
+                        // Session refresh is handled in middleware.
                     }
                 },
                 remove(name: string, options: CookieOptions) {
                     try {
                         cookieStore.set({ name, value: '', ...options })
-                    } catch (error) {
+                    } catch {
                         // The `delete` method was called from a Server Component.
-                        // This can be ignored if you have middleware refreshing
-                        // user sessions.
+                        // Session refresh is handled in middleware.
                     }
                 },
             },

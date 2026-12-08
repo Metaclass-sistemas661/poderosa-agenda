@@ -19,6 +19,15 @@ const resend = new Resend(env.RESEND_API_KEY)
 const SITE = env.NEXT_PUBLIC_SITE_URL || 'https://poderosaagenda.com.br'
 const EMAIL_FROM = 'Poderosa Agenda <noreply@poderosaagenda.com.br>'
 
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
 function generateTemporaryPassword(length = 14) {
   const sets = ['ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghijkmnpqrstuvwxyz', '23456789', '!@#$%*']
   const all = sets.join('')
@@ -45,7 +54,10 @@ console.log('Senha redefinida com sucesso.')
 await sb.from('admin_users').update({ must_change_password: true }).eq('user_id', request.provisioned_user_id)
 
 // 4. Envia e-mail com link correto (HTML inline simples, sem precisar do Next.js)
-const loginUrl = `${SITE}/login`
+const loginUrl = escapeHtml(`${SITE.replace(/\/+$/, '')}/login`)
+const safeOwnerName = escapeHtml(request.owner_name)
+const safeSalonName = escapeHtml(request.salon_name)
+const safePassword = escapeHtml(newPassword)
 const html = `
 <!DOCTYPE html>
 <html lang="pt-BR">
@@ -60,7 +72,7 @@ const html = `
   <tr><td style="padding:40px">
     <h2 style="color:#1e293b;margin:0 0 16px">🚀 Pagamento Confirmado!</h2>
     <p style="color:#475569;line-height:1.6;margin:0 0 24px">
-      Olá, <strong>${request.owner_name}</strong>! Seja muito bem-vindo(a), administrador(a) do salão <strong>${request.salon_name}</strong>!
+      Olá, <strong>${safeOwnerName}</strong>! Seja muito bem-vindo(a), administrador(a) do salão <strong>${safeSalonName}</strong>!
     </p>
     <p style="color:#475569;line-height:1.6;margin:0 0 32px">
       O seu pagamento foi recebido com sucesso e seu ambiente exclusivo já foi provisionado.
@@ -71,7 +83,7 @@ const html = `
         <table style="margin:0 auto;border-collapse:collapse"><tr>
           <td style="background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:16px 32px;text-align:center">
             <p style="margin:0 0 8px;font-size:12px;color:#64748b;text-transform:uppercase;letter-spacing:0.05em">Senha Temporária</p>
-            <p style="color:#0f172a;font-size:24px;font-weight:700;letter-spacing:0.1em;margin:0;font-family:monospace">${newPassword}</p>
+            <p style="color:#0f172a;font-size:24px;font-weight:700;letter-spacing:0.1em;margin:0;font-family:monospace">${safePassword}</p>
           </td>
         </tr></table>
         <p style="color:#64748b;font-size:13px;margin:24px 0 0;text-align:center">

@@ -164,7 +164,7 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const supabase = createClient()
+    const supabase = await createClient()
 
     // Buscar dados cadastrais do salão e logo (RLS-protected)
     const [{ data: salonRow }, { data: settingsRow }] = await Promise.all([

@@ -28,6 +28,7 @@ import { cn } from '@/lib/utils'
 import { supabase } from '@/lib/supabase'
 import { ThemeProvider } from '@/contexts/ThemeContext'
 import { ThemeToggle } from '@/components/ui/ThemeToggle'
+import { ForcePasswordChangeModal } from '@/components/ui/ForcePasswordChangeModal'
 
 const navigation = [
   { name: 'Dashboard', href: '/admin', icon: LayoutDashboard },
@@ -54,6 +55,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [showAddModal, setShowAddModal] = useState(false)
+  const [showPasswordModal, setShowPasswordModal] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
   const [user, setUser] = useState<{ name: string; email: string; role: string } | null>(null)
 
@@ -75,7 +77,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       // Buscar dados do admin — superadmin obrigatório
       const { data: adminUser, error } = await (supabase as any)
         .from('admin_users')
-        .select('name, email, role')
+        .select('name, email, role, must_change_password')
         .eq('user_id', authUser.id)
         .single()
 
@@ -85,12 +87,21 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         return
       }
 
-      const typedAdmin = adminUser as { name: string; email: string; role: string }
+      const typedAdmin = adminUser as {
+        name: string
+        email: string
+        role: string
+        must_change_password?: boolean | null
+      }
 
       // Somente superadmin pode acessar /admin
       if (typedAdmin.role !== 'superadmin') {
         router.push('/salon')
         return
+      }
+
+      if (typedAdmin.must_change_password === true) {
+        setShowPasswordModal(true)
       }
 
       setUser(typedAdmin)
@@ -111,7 +122,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   // Buscar notificações (solicitações pendentes) - APENAS após autenticação
   useEffect(() => {
     // Só busca se autenticação confirmada (isLoading = false)
-    if (isLoading || !user) return
+    if (isLoading || !user || showPasswordModal) return
 
     const fetchNotifications = async () => {
       try {
@@ -154,7 +165,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     // Atualizar notificações a cada 30 segundos
     const interval = setInterval(fetchNotifications, 30000)
     return () => clearInterval(interval)
-  }, [isLoading, user])
+  }, [isLoading, user, showPasswordModal])
 
   // Fechar dropdown ao clicar fora
   useEffect(() => {
@@ -382,7 +393,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           {/* Page Content */}
           <main data-lenis-prevent className="flex-1 overflow-y-auto px-4 lg:px-0 pb-6">
             <div className="bg-[#0f1419] lg:bg-transparent lg:rounded-2xl">
-              {children}
+              {showPasswordModal ? null : children}
             </div>
           </main>
         </div>
@@ -570,6 +581,12 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             </motion.div>
           )}
         </AnimatePresence>
+
+        <ForcePasswordChangeModal
+          isOpen={showPasswordModal}
+          onPasswordChanged={() => setShowPasswordModal(false)}
+          userName={user?.name}
+        />
 
       </div>
     </ThemeProvider>

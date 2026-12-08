@@ -4,7 +4,7 @@ import { randomInt } from 'node:crypto'
 import { z } from 'zod'
 import { revalidatePath } from 'next/cache'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { requireSalonAdmin, requireServerSuperadmin } from '@/lib/auth/tenant'
+import { requireSalonOwnerOrAdmin, requireServerSuperadmin } from '@/lib/auth/tenant'
 import { AuthorizationError } from '@/lib/auth/authorization'
 import { resend, EMAIL_FROM } from '@/lib/resend'
 import { log } from '@/lib/observability/logger'
@@ -146,7 +146,8 @@ export async function createAdminPanelUser(input: z.input<typeof createAdminUser
       email: v.email,
       password: tempPassword,
       email_confirm: true,
-      user_metadata: { name: v.name, role: v.role },
+      user_metadata: { name: v.name },
+      app_metadata: { role: v.role },
     })
 
     if (authError || !authData.user) {
@@ -246,6 +247,15 @@ export async function updateAdminPanelUser(input: z.input<typeof updateAdminUser
       return { success: false, error: 'Erro ao atualizar usuário' }
     }
 
+    if (target.user_id) {
+      await admin.auth.admin
+        .updateUserById(target.user_id, {
+          user_metadata: { name: v.name },
+          app_metadata: { role: v.role },
+        })
+        .catch(() => {})
+    }
+
     revalidatePath('/admin/usuarios')
     return { success: true, data: updated }
   } catch (err) {
@@ -307,10 +317,17 @@ export async function createSalonStaffUser(input: z.input<typeof createSalonStaf
       return { success: false, error: parsed.error.issues[0]?.message || 'Dados inválidos' }
     }
 
-    const tenant = await requireSalonAdmin(parsed.data.salon_id)
+    const tenant = await requireSalonOwnerOrAdmin(parsed.data.salon_id)
     const targetSalonId = tenant.salonId || parsed.data.salon_id
     // Mapeia 'employee' (UI legada) para 'viewer' compatível com CHECK constraint existente
     const dbRole = parsed.data.role === 'employee' ? 'viewer' : parsed.data.role
+
+    if (dbRole === 'admin' && !tenant.isOwner && tenant.userRole !== 'superadmin') {
+      return {
+        success: false,
+        error: 'Apenas o proprietário do salão pode criar novos administradores',
+      }
+    }
 
     const admin = createAdminClient()
     const tempPassword = generateTemporaryPassword()
@@ -319,7 +336,8 @@ export async function createSalonStaffUser(input: z.input<typeof createSalonStaf
       email: parsed.data.email,
       password: tempPassword,
       email_confirm: true,
-      user_metadata: { name: parsed.data.name, role: dbRole },
+      user_metadata: { name: parsed.data.name },
+      app_metadata: { role: dbRole },
     })
 
     if (authError || !authData.user) {
@@ -385,13 +403,13 @@ export async function deleteSalonStaffUser(adminUserId: string, salonId: string)
       return { success: false, error: 'Parâmetros inválidos' }
     }
 
-    const tenant = await requireSalonAdmin(salonCheck.data)
+    const tenant = await requireSalonOwnerOrAdmin(salonCheck.data)
     const targetSalonId = tenant.salonId || salonCheck.data
 
     const admin = createAdminClient()
     const { data: target } = await admin
       .from('admin_users')
-      .select('id, user_id, role, salon_id')
+      .select('id, user_id, role, salon_id, permissions')
       .eq('id', idCheck.data)
       .eq('salon_id', targetSalonId)
       .single()
@@ -400,8 +418,21 @@ export async function deleteSalonStaffUser(adminUserId: string, salonId: string)
       return { success: false, error: 'Membro não encontrado neste salão' }
     }
 
-    if (target.user_id === tenant.userId || target.role === 'superadmin' || target.role === 'owner') {
+    const targetPermissions =
+      target.permissions && typeof target.permissions === 'object' && !Array.isArray(target.permissions)
+        ? (target.permissions as Record<string, unknown>)
+        : null
+    const isTargetOwner = target.role === 'owner' || targetPermissions?.owner === true
+
+    if (target.user_id === tenant.userId || target.role === 'superadmin' || isTargetOwner) {
       return { success: false, error: 'Não é possível remover o proprietário ou sua própria conta' }
+    }
+
+    if (target.role === 'admin' && !tenant.isOwner && tenant.userRole !== 'superadmin') {
+      return {
+        success: false,
+        error: 'Apenas o proprietário do salão pode remover outro administrador',
+      }
     }
 
     const { error } = await admin

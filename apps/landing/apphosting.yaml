@@ -4,7 +4,7 @@
 #
 # Region: us-east4
 # Backend: poderosa-agenda
-# Framework: Next.js 14 (App Router)
+# Framework: Next.js 15 (App Router)
 #
 # QUOTA LIMITS (us-east4, Blaze plan):
 #   - CpuAllocPerProjectRegion: 20,000 millicores (20 vCPUs)
