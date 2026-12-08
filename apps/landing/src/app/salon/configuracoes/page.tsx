@@ -261,6 +261,7 @@ export default function ConfiguracoesPage() {
       .from('admin_users')
       .select('*')
       .eq('salon_id', salonId)
+      .neq('role', 'superadmin')
       .order('created_at', { ascending: false })
 
     if (data) setAdminUsers(data)

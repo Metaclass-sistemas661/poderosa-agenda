@@ -173,11 +173,35 @@ export async function middleware(request: NextRequest) {
     const typedAdminUser = adminUser as { role: string; salon_id: string | null }
 
     // Superadmin without impersonated/assigned salon belongs in /admin
-    if (typedAdminUser.role === 'superadmin' && !typedAdminUser.salon_id) {
-      return applySecurityHeadersToResponse(
-        NextResponse.redirect(new URL('/admin', request.url)),
-        { requestId }
-      )
+    if (typedAdminUser.role === 'superadmin') {
+      if (!typedAdminUser.salon_id) {
+        return applySecurityHeadersToResponse(
+          NextResponse.redirect(new URL('/admin', request.url)),
+          { requestId }
+        )
+      }
+
+      // Enforce 2-hour TTL on Super Admin Support Mode sessions
+      const supportCookie = request.cookies.get('pa_support_exp')?.value || ''
+      const [cookieSalonId, cookieExpStr] = supportCookie.split('.')
+      const cookieExpMs = Number(cookieExpStr)
+      if (
+        !cookieSalonId ||
+        cookieSalonId !== typedAdminUser.salon_id ||
+        !Number.isFinite(cookieExpMs) ||
+        Date.now() > cookieExpMs
+      ) {
+        const expiredRedirect = NextResponse.redirect(
+          new URL('/admin/saloes?supportExpired=1', request.url)
+        )
+        expiredRedirect.cookies.set({
+          name: 'pa_support_exp',
+          value: '',
+          maxAge: 0,
+          path: '/',
+        })
+        return applySecurityHeadersToResponse(expiredRedirect, { requestId })
+      }
     }
 
     // Maintenance mode check (only for non-superadmins)

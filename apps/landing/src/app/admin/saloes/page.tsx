@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
+import { useRouter } from 'next/navigation'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   Building2,
@@ -24,11 +25,12 @@ import {
   Power,
   FileText,
   ChevronDown,
-  User
+  User,
+  Wrench
 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { createSalonManual } from '@/app/actions/provisioning'
-import { changeSalonStatus, deleteSalon, updateSalonDetails } from '@/app/actions/salon-management'
+import { changeSalonStatus, deleteSalon, enterSalonSupportMode, updateSalonDetails } from '@/app/actions/salon-management'
 import { useViaCEP } from '@/hooks/useViaCEP'
 
 interface Salon {
@@ -144,8 +146,10 @@ const teamSizeOptions = [
 ]
 
 export default function SaloesPage() {
+  const router = useRouter()
   const [salons, setSalons] = useState<Salon[]>([])
   const [isLoading, setIsLoading] = useState(true)
+  const [enteringSupportId, setEnteringSupportId] = useState<string | null>(null)
   const [searchTerm, setSearchTerm] = useState('')
   const [filterStatus, setFilterStatus] = useState<string>('all')
   const [selectedSalon, setSelectedSalon] = useState<Salon | null>(null)
@@ -184,6 +188,34 @@ export default function SaloesPage() {
   const handleView = (salon: Salon) => {
     setSelectedSalon(salon)
     setShowViewDrawer(true)
+  }
+
+  // Acessar Painel do Salão (Modo Suporte Auditado)
+  const handleEnterSupportMode = async (salon: Salon) => {
+    if (enteringSupportId) return
+    setEnteringSupportId(salon.id)
+    setMessage(null)
+
+    try {
+      const result = await enterSalonSupportMode(salon.id)
+      if (!result.success) {
+        setMessage({
+          type: 'error',
+          text: result.error || 'Não foi possível iniciar o Modo Suporte.',
+        })
+        setEnteringSupportId(null)
+        return
+      }
+
+      setShowViewDrawer(false)
+      router.push('/salon/dashboard')
+    } catch {
+      setMessage({
+        type: 'error',
+        text: 'Erro ao iniciar Modo Suporte.',
+      })
+      setEnteringSupportId(null)
+    }
   }
 
   // Editar
@@ -486,6 +518,19 @@ export default function SaloesPage() {
                     <td className="px-6 py-4">
                       <div className="flex items-center justify-end gap-1">
                         <button
+                          onClick={() => handleEnterSupportMode(salon)}
+                          disabled={enteringSupportId !== null}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-violet-300 bg-violet-500/10 hover:bg-violet-500/20 border border-violet-500/25 rounded-lg transition-all disabled:opacity-50 mr-1"
+                          title="Acessar Painel do Salão (Modo Suporte)"
+                        >
+                          {enteringSupportId === salon.id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Wrench className="w-3.5 h-3.5" />
+                          )}
+                          <span className="hidden xl:inline">Acessar Painel</span>
+                        </button>
+                        <button
                           onClick={() => handleView(salon)}
                           className="p-2 text-gray-400 hover:text-blue-400 hover:bg-blue-500/10 rounded-lg transition-all"
                           title="Visualizar"
@@ -699,13 +744,25 @@ export default function SaloesPage() {
               </div>
 
               {/* Footer */}
-              <div className="p-6 border-t border-white/10 bg-[#0f1419]">
+              <div className="p-6 border-t border-white/10 bg-[#0f1419] space-y-3">
+                <button
+                  onClick={() => handleEnterSupportMode(selectedSalon)}
+                  disabled={enteringSupportId !== null}
+                  className="w-full flex items-center justify-center gap-2 px-6 py-3.5 bg-violet-500/15 text-violet-300 font-medium rounded-xl hover:bg-violet-500/25 transition-all border border-violet-500/30 disabled:opacity-50"
+                >
+                  {enteringSupportId === selectedSalon.id ? (
+                    <Loader2 className="w-5 h-5 animate-spin" />
+                  ) : (
+                    <Wrench className="w-5 h-5" />
+                  )}
+                  Acessar Painel (Modo Suporte)
+                </button>
                 <button
                   onClick={() => {
                     setShowViewDrawer(false)
                     handleEdit(selectedSalon)
                   }}
-                  className="w-full flex items-center justify-center gap-2 px-6 py-4 bg-emerald-500/10 text-emerald-400 font-medium rounded-xl hover:bg-emerald-500/20 transition-all border border-emerald-500/20"
+                  className="w-full flex items-center justify-center gap-2 px-6 py-3.5 bg-emerald-500/10 text-emerald-400 font-medium rounded-xl hover:bg-emerald-500/20 transition-all border border-emerald-500/20"
                 >
                   <Edit3 className="w-5 h-5" />
                   Editar Salão

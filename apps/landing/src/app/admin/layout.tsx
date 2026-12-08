@@ -23,9 +23,11 @@ import {
   CheckCircle,
   AlertCircle,
   UserPlus,
+  Wrench,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { supabase } from '@/lib/supabase'
+import { exitSalonSupportMode } from '@/app/actions/salon-management'
 import { ThemeProvider } from '@/contexts/ThemeContext'
 import { ThemeToggle } from '@/components/ui/ThemeToggle'
 import { ForcePasswordChangeModal } from '@/components/ui/ForcePasswordChangeModal'
@@ -56,6 +58,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [showAddModal, setShowAddModal] = useState(false)
   const [showPasswordModal, setShowPasswordModal] = useState(false)
+  const [activeSupportSalonId, setActiveSupportSalonId] = useState<string | null>(null)
+  const [isClosingSupport, setIsClosingSupport] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
   const [user, setUser] = useState<{ name: string; email: string; role: string } | null>(null)
 
@@ -77,7 +81,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       // Buscar dados do admin — superadmin obrigatório
       const { data: adminUser, error } = await (supabase as any)
         .from('admin_users')
-        .select('name, email, role, must_change_password')
+        .select('name, email, role, salon_id, must_change_password')
         .eq('user_id', authUser.id)
         .single()
 
@@ -91,6 +95,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         name: string
         email: string
         role: string
+        salon_id?: string | null
         must_change_password?: boolean | null
       }
 
@@ -98,6 +103,20 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       if (typedAdmin.role !== 'superadmin') {
         router.push('/salon')
         return
+      }
+
+      if (typedAdmin.salon_id) {
+        const isExpiredRedirect =
+          typeof window !== 'undefined' &&
+          new URLSearchParams(window.location.search).get('supportExpired') === '1'
+        if (isExpiredRedirect) {
+          await exitSalonSupportMode().catch(() => {})
+          setActiveSupportSalonId(null)
+        } else {
+          setActiveSupportSalonId(typedAdmin.salon_id)
+        }
+      } else {
+        setActiveSupportSalonId(null)
       }
 
       if (typedAdmin.must_change_password === true) {
@@ -391,6 +410,36 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           </header>
 
           {/* Page Content */}
+          {activeSupportSalonId && !showPasswordModal && (
+            <div className="mx-4 lg:mx-0 mb-3 px-4 py-2.5 rounded-2xl bg-violet-950/80 border border-violet-500/30 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm text-violet-100">
+              <div className="flex items-center gap-2">
+                <Wrench className="w-4 h-4 text-violet-300" />
+                <span>Você possui uma sessão de <strong>Modo Suporte</strong> aberta em um salão.</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => router.push('/salon/dashboard')}
+                  className="px-3 py-1 rounded-lg bg-violet-500/25 hover:bg-violet-500/35 text-white font-medium transition-colors"
+                >
+                  Retomar Painel
+                </button>
+                <button
+                  type="button"
+                  disabled={isClosingSupport}
+                  onClick={async () => {
+                    setIsClosingSupport(true)
+                    await exitSalonSupportMode().catch(() => {})
+                    setActiveSupportSalonId(null)
+                    setIsClosingSupport(false)
+                  }}
+                  className="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-violet-100 font-medium transition-colors disabled:opacity-50"
+                >
+                  Encerrar Sessão
+                </button>
+              </div>
+            </div>
+          )}
           <main data-lenis-prevent className="flex-1 overflow-y-auto px-4 lg:px-0 pb-6">
             <div className="bg-[#0f1419] lg:bg-transparent lg:rounded-2xl">
               {showPasswordModal ? null : children}

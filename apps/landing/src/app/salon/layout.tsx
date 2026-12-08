@@ -24,9 +24,12 @@ import {
   Plus,
   Loader2,
   CheckCircle,
-  Headphones
+  Headphones,
+  Wrench,
+  ArrowLeft
 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
+import { exitSalonSupportMode } from '@/app/actions/salon-management'
 import { isSubscriptionGraceExpired } from '@/lib/subscriptions/asaas-lifecycle'
 import { cn } from '@/lib/utils'
 import { SalonLayoutContext } from '@/contexts/SalonLayoutContext'
@@ -101,6 +104,7 @@ function SalonLayoutInner({ children }: { children: React.ReactNode }) {
   const [unreadCount, setUnreadCount] = useState(0)
   const [showWhatsNew, setShowWhatsNew] = useState(false)
   const [showPasswordModal, setShowPasswordModal] = useState(false)
+  const [isExitingSupport, setIsExitingSupport] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [searchFocused, setSearchFocused] = useState(false)
   const [searchResults, setSearchResults] = useState<{
@@ -283,7 +287,7 @@ function SalonLayoutInner({ children }: { children: React.ReactNode }) {
         },
         (payload: any) => {
           const newStatus = payload.new.status
-          if (newStatus === 'inactive' || newStatus === 'suspended') {
+          if (user.role !== 'superadmin' && (newStatus === 'inactive' || newStatus === 'suspended')) {
             const reason = newStatus === 'inactive' ? 'SALON_INACTIVE' : 'SALON_SUSPENDED'
             router.push(`/salon/bloqueado?reason=${reason}&salon=${encodeURIComponent(payload.new.name)}`)
           }
@@ -350,7 +354,7 @@ function SalonLayoutInner({ children }: { children: React.ReactNode }) {
         salonData.status === 'suspended' ||
         graceExpired
 
-      if (isSalonBlocked && !isBlockedRoute) {
+      if (adminUser.role !== 'superadmin' && isSalonBlocked && !isBlockedRoute) {
         const reason = !salonData || salonData.deleted_at
           ? 'SALON_DELETED'
           : graceExpired
@@ -379,7 +383,17 @@ function SalonLayoutInner({ children }: { children: React.ReactNode }) {
     }
   }
 
+  const handleExitSupportMode = async () => {
+    if (isExitingSupport) return
+    setIsExitingSupport(true)
+    await exitSalonSupportMode().catch(() => {})
+    router.push('/admin/saloes')
+  }
+
   const handleLogout = async () => {
+    if (user?.role === 'superadmin') {
+      await exitSalonSupportMode().catch(() => {})
+    }
     await supabase.auth.signOut()
     router.push('/login')
   }
@@ -673,6 +687,37 @@ function SalonLayoutInner({ children }: { children: React.ReactNode }) {
       </aside>
 
       <div className="flex-1 flex flex-col min-h-screen max-h-screen overflow-hidden lg:py-3">
+        {user?.role === 'superadmin' && (
+          <div className="bg-gradient-to-r from-violet-950/90 via-indigo-950/90 to-slate-900/90 border border-violet-500/35 text-violet-100 lg:rounded-2xl px-4 lg:px-6 py-2.5 mb-2 flex flex-wrap items-center justify-between gap-3 shadow-lg">
+            <div className="flex items-center gap-2.5 text-xs sm:text-sm">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-violet-500/25 border border-violet-400/40 text-violet-200 font-semibold">
+                <Wrench className="w-3.5 h-3.5" />
+                Modo Suporte Técnico
+              </span>
+              <span className="text-violet-200/90">
+                Painel de <strong className="text-white">{salon?.name || 'Salão'}</strong>
+                {salon?.status && salon.status !== 'active' ? (
+                  <span className="ml-2 px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 text-xs font-medium">
+                    Status: {salon.status === 'suspended' ? 'Suspenso' : 'Inativo'}
+                  </span>
+                ) : null}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleExitSupportMode}
+              disabled={isExitingSupport}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white text-xs font-semibold transition-all disabled:opacity-50"
+            >
+              {isExitingSupport ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <ArrowLeft className="w-3.5 h-3.5" />
+              )}
+              Voltar ao Super Admin
+            </button>
+          </div>
+        )}
         <header className="sticky top-0 z-30 bg-white dark:bg-[#1c1c1f] border-b dark:border-white/5 border-gray-200 lg:rounded-2xl px-4 lg:px-6 py-3 mb-3">
           <div className="flex items-center justify-between gap-4">
             <div className="flex items-center gap-4">
